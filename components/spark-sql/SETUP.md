@@ -1,5 +1,8 @@
 # Spark SQL batch job: full setup guide
 
+This guide describes the standalone ConfigMap-based job. For the Docker Hub
+image and automatic Helm deployment, see [Publish and deploy with Helm](README.md#publish-and-deploy-with-helm).
+
 This guide explains what the files in `components/spark-sql/` do, how the job talks to HDFS, and gives a
 command-by-command runbook for connecting to the cluster and running it. Commands are written for the
 **fish** shell on macOS (they also work in bash unless noted).

@@ -38,9 +38,26 @@ python build_features.py --start-year 2023 --end-year 2023
 Defaults read from `data/` and write to `out/features` (both git-ignored). Needs one taxi parquet,
 the matching weather CSV and `taxi_zone_lookup.csv` in `data/`.
 
-## Run in the cluster
+## Publish and deploy with Helm
 
-The cluster is remote, so no image is built. The Job runs the script in the public `apache/spark`
+From the repository root, publish the image tag configured in the chart's
+`sparkSql.image` value. Use a new tag and update that value for later releases.
+
+```sh
+docker buildx build --platform linux/amd64 --push \
+  -t frederiklindandersen/taxi-spark-sql:0.1.0 components/spark-sql
+helm upgrade --install taxi-platform deploy/helm/taxi-platform
+```
+
+The Helm job uses the script packaged in the image. The historical files must
+already be in HDFS when the job creates a fresh snapshot. An existing snapshot
+with `_SUCCESS` is reused. If the output directory exists without `_SUCCESS`,
+the job fails and leaves it available for inspection. For a private Docker Hub
+image, list the existing Kubernetes pull secret in `sparkSql.imagePullSecrets`.
+
+## Run the standalone job in the cluster
+
+The standalone Job runs the script in the public `apache/spark`
 image and mounts `build_features.py` from a ConfigMap (re-create it whenever the script changes):
 
 ```console
@@ -51,8 +68,6 @@ kubectl -n bd-gr-02 logs -f job/build-features
 kubectl -n bd-gr-02 delete job build-features     # before re-running
 ```
 
-`build-features-job.yaml` is set up as a 2023-only test run into `/processed/features_test`.
-Edit the arguments for the full run. The job runs Spark in local mode inside one pod, so it needs no
-extra RBAC (`spark.rbac.create=false`). `--out` is written with overwrite mode.
-
-The `Dockerfile` is an alternative for when an image registry is available.
+`build-features-job.yaml` is set up for 2017–2024 and writes `/processed/features`.
+Change the year range and output path for a smaller run. The job runs Spark in
+local mode inside one pod. The standalone job overwrites its output path.

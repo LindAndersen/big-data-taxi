@@ -18,6 +18,15 @@ spark:
     # bd-gr-02 uses an existing service account.
     create: false
 
+sparkSql:
+  enabled: true
+  image: frederiklindandersen/taxi-spark-sql:0.1.0
+  imagePullSecrets: []
+  startYear: 2017
+  endYear: 2024
+  zonesPath: /historical/reference/taxi_zone_lookup.csv
+  outputPath: /processed/features
+
 ml:
   enabled: true
   image: "frederiklindandersen/taxi-ml:0.1.0"

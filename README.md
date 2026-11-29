@@ -4,6 +4,20 @@
 helm upgrade --install taxi-platform deploy/helm/taxi-platform
 
 ```
+
+## Deploy Spark SQL feature preparation
+
+The chart runs `taxi-platform-build-features` after the backing services are
+bootstrapped on install or upgrade. It uses the image in `sparkSql.image` and
+builds `/processed/features` from the historical HDFS inputs. If that output
+already has a `_SUCCESS` marker, the job exits successfully without rebuilding.
+To build a new snapshot beside the existing one, configure a different
+`sparkSql.outputPath` and point `ml.training.featuresPath` at it when ready.
+
+See the [Spark SQL README](components/spark-sql/README.md#publish-and-deploy-with-helm)
+for the image build command. Check the hook job with
+`kubectl -n bd-gr-02 logs job/taxi-platform-build-features`.
+
 ## Deploy ML training with Helm
 Check the CronJob with `kubectl get cronjob taxi-platform-ml-train`.
 

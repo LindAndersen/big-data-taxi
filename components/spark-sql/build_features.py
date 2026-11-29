@@ -32,6 +32,11 @@ def parse_args():
     p.add_argument("--weather-dir", default="data")
     p.add_argument("--zones", default="data/taxi_zone_lookup.csv")
     p.add_argument("--out", default="out/features")
+    p.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="skip a completed output and refuse to replace an incomplete output",
+    )
     p.add_argument("--start-year", type=int, default=2017)
     p.add_argument("--end-year", type=int, default=2024)
     p.add_argument("--driver-memory", default="4g")
@@ -157,6 +162,19 @@ def main():
         .getOrCreate()
     )
 
+    if args.skip_existing:
+        jvm = spark.sparkContext._jvm
+        conf = spark.sparkContext._jsc.hadoopConfiguration()
+        output = jvm.org.apache.hadoop.fs.Path(args.out)
+        filesystem = output.getFileSystem(conf)
+        if filesystem.exists(output):
+            complete = filesystem.exists(jvm.org.apache.hadoop.fs.Path(output, "_SUCCESS"))
+            spark.stop()
+            if complete:
+                print(f"Completed feature snapshot already exists at {args.out}")
+                return
+            raise SystemExit(f"Output exists without _SUCCESS: {args.out}")
+
     manhattan = load_manhattan_zones(spark, args.zones)
     weather, missing_weather = load_weather(spark, args.weather_dir, years)
     counts, missing_taxi = taxi_counts(spark, args.taxi_dir, manhattan, years)
@@ -187,7 +205,8 @@ def main():
         .dropna(subset=WEATHER_COLS)  # only hours before the first reading
     )
 
-    features.write.mode("overwrite").partitionBy("year").parquet(args.out)
+    mode = "errorifexists" if args.skip_existing else "overwrite"
+    features.write.mode(mode).partitionBy("year").parquet(args.out)
 
     # sanity checks, read back from what was actually written
     out = spark.read.parquet(args.out)
