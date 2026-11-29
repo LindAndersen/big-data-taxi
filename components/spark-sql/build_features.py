@@ -35,6 +35,8 @@ def parse_args():
     p.add_argument("--start-year", type=int, default=2017)
     p.add_argument("--end-year", type=int, default=2024)
     p.add_argument("--driver-memory", default="4g")
+    p.add_argument("--cores", type=int, default=4,
+                   help="parallel tasks in local mode (fewer = less memory)")
     p.add_argument(
         "--strict",
         action="store_true",
@@ -147,7 +149,7 @@ def main():
 
     spark = (
         SparkSession.builder.appName("build-features")
-        .master("local[*]")
+        .master(f"local[{args.cores}]")
         .config("spark.driver.memory", args.driver_memory)
         .config("spark.sql.shuffle.partitions", "16")
         # treat all timestamps as plain local clock time (no DST shifts)

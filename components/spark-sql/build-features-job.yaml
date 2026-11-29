@@ -6,8 +6,8 @@
 #
 # HDFS paths come from the chart's pipeline ConfigMap (HDFS_URI, HDFS_PROCESSED_PATH, ...).
 #
-# This default is the SAFE TEST RUN: 2023 only, written to /processed/features_test.
-# For the full run change --start-year/--end-year to 2017/2024 and --out to .../features.
+# This is the FULL RUN: 2017-2024, written to /processed/features.
+# For a quick test change --start-year/--end-year to 2023 and --out to .../features_test.
 #
 #   kubectl -n bd-gr-02 create configmap build-features-script \
 #       --from-file=build_features.py=build_features.py --dry-run=client -o yaml | kubectl apply -f -
@@ -27,7 +27,7 @@ spec:
       containers:
         - name: build-features
           image: apache/spark:4.0.0-python3
-          command: ["/opt/spark/bin/spark-submit", "--master", "local[*]", "--driver-memory", "4g", "/app/build_features.py"]
+          command: ["/opt/spark/bin/spark-submit", "--master", "local[4]", "--driver-memory", "4g", "/app/build_features.py"]
           env:
             - name: HOME
               value: /tmp
@@ -38,16 +38,16 @@ spec:
             - --taxi-dir=$(HDFS_URI)$(HDFS_HISTORICAL_TAXI_PATH)
             - --weather-dir=$(HDFS_URI)$(HDFS_HISTORICAL_WEATHER_PATH)
             - --zones=$(HDFS_URI)/historical/reference/taxi_zone_lookup.csv
-            - --out=$(HDFS_URI)$(HDFS_PROCESSED_PATH)/features_test
-            - --start-year=2023
-            - --end-year=2023
+            - --out=$(HDFS_URI)$(HDFS_PROCESSED_PATH)/features
+            - --start-year=2017
+            - --end-year=2024
             - --strict
           volumeMounts:
             - name: script
               mountPath: /app
           resources:
-            requests: { memory: 6Gi }
-            limits: { memory: 6Gi }
+            requests: { memory: 6Gi, ephemeral-storage: 1Gi }
+            limits: { memory: 6Gi, ephemeral-storage: 3Gi }   # if we overrun, only our pod is evicted, not the node's other pods
       volumes:
         - name: script
           configMap:
