@@ -12,3 +12,13 @@ kubectl -n bd-gr-02 exec taxi-platform-postgresql-0 -- \
   sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h taxi-platform-postgresql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1;"'
 
 ```
+
+## Port forward HDFS
+```
+kubectl -n bd-gr-02 port-forward svc/taxi-platform-namenode-0 9870:9870
+```
+
+## Port Forward Frontend
+```
+kubectl -n bd-gr-02 port-forward svc/taxi-platform-frontend 8080:80
+```
