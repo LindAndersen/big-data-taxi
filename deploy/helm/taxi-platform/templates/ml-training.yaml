@@ -1,0 +1,82 @@
+{{- if .Values.ml.enabled }}
+{{- $image := required "ml.image is required when ml.enabled is true" .Values.ml.image }}
+{{- $serviceAccount := .Values.ml.serviceAccountName }}
+{{- if and (not $serviceAccount) .Values.spark.rbac.create }}
+{{- $serviceAccount = printf "%s-spark" .Release.Name }}
+{{- end }}
+{{- $training := .Values.ml.training }}
+{{- $hdfs := include "taxi-platform.hdfsUri" . }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "%s-ml-train" .Release.Name | trunc 52 | trimSuffix "-" }}
+spec:
+  schedule: {{ $training.schedule | quote }}
+  suspend: {{ $training.suspend }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          serviceAccountName: {{ required "ml.serviceAccountName is required when spark.rbac.create is false" $serviceAccount | quote }}
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          {{- with .Values.ml.imagePullSecrets }}
+          imagePullSecrets:
+            {{- range . }}
+            - name: {{ . | quote }}
+            {{- end }}
+          {{- end }}
+          containers:
+            - name: spark-driver
+              image: {{ $image | quote }}
+              command: ["/opt/spark/bin/spark-submit"]
+              env:
+                - name: POD_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.name
+                - name: POD_IP
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: status.podIP
+              args:
+                - --master
+                - k8s://https://kubernetes.default.svc:443
+                - --deploy-mode
+                - client
+                - --name
+                - taxi-ml-training
+                - --conf
+                - {{ printf "spark.kubernetes.namespace=%s" .Release.Namespace | quote }}
+                - --conf
+                - {{ printf "spark.kubernetes.container.image=%s" $image | quote }}
+                - --conf
+                - {{ printf "spark.kubernetes.authenticate.executor.serviceAccountName=%s" $serviceAccount | quote }}
+                - --conf
+                - spark.kubernetes.authenticate.oauthTokenFile=/var/run/secrets/kubernetes.io/serviceaccount/token
+                - --conf
+                - spark.kubernetes.authenticate.caCertFile=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                - --conf
+                - spark.kubernetes.driver.pod.name=$(POD_NAME)
+                - --conf
+                - spark.driver.host=$(POD_IP)
+                - --conf
+                - spark.driver.bindAddress=0.0.0.0
+                {{- with .Values.ml.imagePullSecrets }}
+                - --conf
+                - {{ printf "spark.kubernetes.container.image.pullSecrets=%s" (join "," .) | quote }}
+                {{- end }}
+                - /opt/taxi-ml/train_pickup_model.py
+                - --features
+                - {{ printf "%s%s" $hdfs $training.featuresPath | quote }}
+                - --model-root
+                - {{ printf "%s%s" $hdfs $training.modelRoot | quote }}
+                - --pickup-hour-timezone
+                - {{ $training.pickupHourTimezone | quote }}
+                - --min-new-hours
+                - {{ $training.minNewHours | quote }}
+                - --validation-hours
+                - {{ $training.validationHours | quote }}
+{{- end }}

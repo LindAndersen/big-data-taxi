@@ -1,16 +1,18 @@
 # Deploy using helm
 
 ```console
-helm upgrade --install taxi-platform deploy/helm/taxi-platform --set spark.rbac.create=false
+helm upgrade --install taxi-platform deploy/helm/taxi-platform
 
-kubectl -n bd-gr-02 exec taxi-platform-namenode-0 -- /opt/hadoop/bin/hdfs dfs -fs hdfs://taxi-platform-namenode:8020 -ls /
-
-kubectl -n bd-gr-02 exec taxi-platform-kafka-0 -- \
-  /opt/kafka/bin/kafka-topics.sh --bootstrap-server taxi-platform-kafka:9092 --list
-
-kubectl -n bd-gr-02 exec taxi-platform-postgresql-0 -- \
-  sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h taxi-platform-postgresql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1;"'
 ```
+## Deploy ML training with Helm
+Check the CronJob with `kubectl get cronjob taxi-platform-ml-train`.
+
+When you are ready to train periodically, repeat the upgrade with
+`--set ml.training.suspend=false`. Align `ml.training.schedule` with the
+upstream feature publishing schedule so training reads a completed snapshot.
+The trainer checks for 168 new hours by default before publishing a model.
+This CronJob covers training. Forecast scoring has its own input contract and
+submission command in [the ML README](components/spark-ml/README.md).
 
 # HDFS
 - To access/manage the hdfs cluster port forward on the namenode and access it via localhost

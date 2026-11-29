@@ -15,8 +15,23 @@ pipeline:
 
 spark:
   rbac:
-    # Disable when deploying only the backing services in a restricted namespace.
-    create: true
+    # bd-gr-02 uses an existing service account.
+    create: false
+
+ml:
+  enabled: true
+  image: "frederiklindandersen/taxi-ml:0.1.0"
+  imagePullSecrets: []
+  # Existing service account in bd-gr-02. Clear to use the chart-created account.
+  serviceAccountName: bd-gr-02-sa
+  training:
+    schedule: "0 * * * *"
+    suspend: true
+    featuresPath: /processed/features
+    modelRoot: /models/pickup-regression
+    pickupHourTimezone: America/New_York
+    minNewHours: 168
+    validationHours: 24
 
 hdfs:
   image: apache/hadoop:3.4.1
