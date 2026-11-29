@@ -11,7 +11,7 @@ One row per Manhattan zone per hour. Hours with no trips are included with `trip
 | Column | Type | Meaning |
 |---|---|---|
 | `zone_id` | int | Pickup zone (69 Manhattan zones) |
-| `pickup_hour` | timestamp | Hour the trips started in (local clock time) |
+| `pickup_hour` | timestamp_ntz | Hour the trips started in (plain local clock time, no time zone, so it reads the same in any session) |
 | `year`, `month` | int | Calendar fields (`year` is also the partition folder) |
 | `weekday` | int | 1 = Sunday ... 7 = Saturday |
 | `hour_of_day` | int | 0-23 |

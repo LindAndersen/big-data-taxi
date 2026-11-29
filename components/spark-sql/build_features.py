@@ -174,7 +174,7 @@ def main():
         .join(F.broadcast(weather_full), "hour", "left")
         .select(
             "zone_id",
-            F.col("hour").alias("pickup_hour"),
+            F.col("hour").cast("timestamp_ntz").alias("pickup_hour"),  # plain clock time, no zone
             F.year("hour").alias("year"),
             F.month("hour").alias("month"),
             F.dayofweek("hour").alias("weekday"),  # Sunday = 1
