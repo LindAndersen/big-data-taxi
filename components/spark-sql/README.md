@@ -40,12 +40,19 @@ the matching weather CSV and `taxi_zone_lookup.csv` in `data/`.
 
 ## Run in the cluster
 
+The cluster is remote, so no image is built. The Job runs the script in the public `apache/spark`
+image and mounts `build_features.py` from a ConfigMap (re-create it whenever the script changes):
+
 ```console
-docker build -t build-features:latest .
+kubectl -n bd-gr-02 create configmap build-features-script \
+    --from-file=build_features.py=build_features.py --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f build-features-job.yaml
 kubectl -n bd-gr-02 logs -f job/build-features
+kubectl -n bd-gr-02 delete job build-features     # before re-running
 ```
 
 `build-features-job.yaml` is set up as a 2023-only test run into `/processed/features_test`.
 Edit the arguments for the full run. The job runs Spark in local mode inside one pod, so it needs no
 extra RBAC (`spark.rbac.create=false`). `--out` is written with overwrite mode.
+
+The `Dockerfile` is an alternative for when an image registry is available.

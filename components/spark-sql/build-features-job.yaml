@@ -1,14 +1,19 @@
 # One-off Job that builds the zone-per-hour feature table.
 #
-# Paths come from the chart's pipeline ConfigMap (HDFS_URI, HDFS_PROCESSED_PATH, ...),
-# so they follow whatever deploy/helm/taxi-platform/values.yaml says.
+# Runs build_features.py inside the public Apache Spark image, with the script mounted from a
+# ConfigMap, so no image has to be built or pushed (the cluster is remote). The Dockerfile in this
+# folder is the alternative if a registry becomes available.
+#
+# HDFS paths come from the chart's pipeline ConfigMap (HDFS_URI, HDFS_PROCESSED_PATH, ...).
 #
 # This default is the SAFE TEST RUN: 2023 only, written to /processed/features_test.
 # For the full run change --start-year/--end-year to 2017/2024 and --out to .../features.
 #
+#   kubectl -n bd-gr-02 create configmap build-features-script \
+#       --from-file=build_features.py=build_features.py --dry-run=client -o yaml | kubectl apply -f -
 #   kubectl apply -f build-features-job.yaml
 #   kubectl -n bd-gr-02 logs -f job/build-features
-#   kubectl -n bd-gr-02 delete job build-features     # before re-running
+#   kubectl -n bd-gr-02 delete job build-features      # before re-running
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -21,8 +26,11 @@ spec:
       restartPolicy: Never
       containers:
         - name: build-features
-          image: build-features:latest   # local image; push to a registry if the cluster is remote
-          imagePullPolicy: IfNotPresent
+          image: apache/spark:4.0.0-python3
+          command: ["/opt/spark/bin/spark-submit", "--master", "local[*]", "--driver-memory", "4g", "/app/build_features.py"]
+          env:
+            - name: HOME
+              value: /tmp
           envFrom:
             - configMapRef:
                 name: taxi-platform-pipeline-config
@@ -34,7 +42,13 @@ spec:
             - --start-year=2023
             - --end-year=2023
             - --strict
-            - --driver-memory=4g
+          volumeMounts:
+            - name: script
+              mountPath: /app
           resources:
             requests: { memory: 6Gi }
             limits: { memory: 6Gi }
+      volumes:
+        - name: script
+          configMap:
+            name: build-features-script
