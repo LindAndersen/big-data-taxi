@@ -7,12 +7,15 @@ helm upgrade --install taxi-platform deploy/helm/taxi-platform
 
 ## Deploy Spark SQL feature preparation
 
+The existing `/processed/features` dataset already contains hourly pickup counts
+and weather features. ML training reads that Parquet snapshot directly.
+
 The chart runs `taxi-platform-build-features` after the backing services are
 bootstrapped on install or upgrade. It uses the image in `sparkSql.image` and
 builds `/processed/features` from the historical HDFS inputs. If that output
 already has a `_SUCCESS` marker, the job exits successfully without rebuilding.
-To build a new snapshot beside the existing one, configure a different
-`sparkSql.outputPath` and point `ml.training.featuresPath` at it when ready.
+The trainer follows `sparkSql.outputPath` by default. Set
+`ml.training.featuresPath` to train from a different completed snapshot.
 
 See the [Spark SQL README](components/spark-sql/README.md#publish-and-deploy-with-helm)
 for the image build command. Check the hook job with

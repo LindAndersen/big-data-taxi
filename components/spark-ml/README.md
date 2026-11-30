@@ -1,9 +1,14 @@
-# Hourly pickup features
+# Hourly pickup model
 
-`prepare_hourly.py` is a PySpark batch job that produces one Parquet row per
-configured zone and completed hour, including zone-hours with zero pickups.
+The cluster's `/processed/features` Parquet dataset already has one row per
+zone and completed hour, including zero-pickup hours. The Helm training job
+reads it directly.
 
-## Input contract
+## Optional preparation from pickup-level inputs
+
+Use `prepare_hourly.py` when the source feeds contain individual pickups and
+weather measurements. On the existing cluster dataset, start at
+[Train the pickup-count model](#train-the-pickup-count-model).
 
 | Parquet path | Required columns |
 | --- | --- |
@@ -20,7 +25,7 @@ exclusive upper bound, so a value of 15:00 includes 14:00–15:00. The replay
 orchestrator supplies this bound from committed progress. Supply the full list
 of zones to predict for, including ones with no pickups in the range.
 
-## Run
+### Run preparation
 
 For local runs, use Python 3.10+ and Java 17+. Install Spark and the Python
 dependencies with `python -m pip install pyspark==4.1.4 -r components/spark-ml/requirements.txt`.
@@ -55,7 +60,7 @@ Each run replaces the output snapshot with the supplied range. Use a dedicated
 output path separate from the input datasets. To extend a snapshot, keep the
 same start and advance the completion bound. Use one writer per output path.
 
-## Output
+### Preparation output
 
 `zone_id`, `pickup_hour`, `year`, `month`, `weekday`, `hour_of_day`,
 `trip_count`, `temperature`, `precipitation`, `humidity`, `wind_speed`.
@@ -90,16 +95,16 @@ sequentially because preparation replaces the input snapshot.
 
 ```sh
 spark-submit components/spark-ml/train_pickup_model.py \
-  --features hdfs://taxi-platform-namenode:8020/processed/hourly_features \
+  --features hdfs://taxi-platform-namenode:8020/processed/features \
+  --pickup-hour-timezone America/New_York \
   --model-root hdfs://taxi-platform-namenode:8020/models/pickup-regression \
   --min-new-hours 168 \
   --validation-hours 24
 ```
 
-The example above uses the preparation job's UTC timestamps. For the cluster
-dataset, use `--features hdfs://taxi-platform-namenode:8020/processed/features`
-and add `--pickup-hour-timezone`. Use a fresh model root if you trained a
-model before the switch to `wind_speed` and Sunday-first weekdays.
+For the optional preparation job's UTC timestamps, use its output path and
+omit `--pickup-hour-timezone`. Use a fresh model root if you trained a model
+before the switch to `wind_speed` and Sunday-first weekdays.
 
 The first model is a ridge regression with categorical zone, month, weekday,
 and hour-of-day features. Missing weather gets a filled value and a separate

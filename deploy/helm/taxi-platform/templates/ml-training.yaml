@@ -70,7 +70,7 @@ spec:
                 {{- end }}
                 - /opt/taxi-ml/train_pickup_model.py
                 - --features
-                - {{ printf "%s%s" $hdfs $training.featuresPath | quote }}
+                - {{ printf "%s%s" $hdfs (default .Values.sparkSql.outputPath $training.featuresPath) | quote }}
                 - --model-root
                 - {{ printf "%s%s" $hdfs $training.modelRoot | quote }}
                 - --pickup-hour-timezone

@@ -36,7 +36,8 @@ ml:
   training:
     schedule: "0 * * * *"
     suspend: true
-    featuresPath: /processed/features
+    # Defaults to sparkSql.outputPath. Override to train from another snapshot.
+    featuresPath: ""
     modelRoot: /models/pickup-regression
     pickupHourTimezone: America/New_York
     minNewHours: 168
