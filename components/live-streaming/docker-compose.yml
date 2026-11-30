@@ -1,0 +1,20 @@
+# Local Kafka + PostgreSQL for trying the streaming job on a laptop (same images as the Helm chart).
+#   docker compose up -d
+#   docker compose down -v      # stop and delete the data
+services:
+  kafka:
+    image: apache/kafka:3.9.1     # single node, reachable on localhost:9092
+    ports: ["9092:9092"]
+  postgres:
+    image: postgres:17
+    environment: { POSTGRES_USER: taxi, POSTGRES_PASSWORD: taxi, POSTGRES_DB: taxi }
+    ports: ["55432:5432"]         # 55432 to avoid clashing with other local Postgres instances
+  create-topics:                  # runs once and exits; in the cluster the chart's bootstrap job does this
+    image: apache/kafka:3.9.1
+    network_mode: service:kafka   # shares the kafka container network, so localhost:9092 works
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for t in taxi-events weather-events; do
+          until /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic $$t; do sleep 2; done
+        done
