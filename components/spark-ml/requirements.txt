@@ -1,0 +1,2 @@
+# Spark and PySpark are provided by the container's Spark distribution.
+numpy>=1.26.4,<3
