@@ -1,3 +1,13 @@
+## Upload af data til HDFS
+
+Se [uploadguiden](docs/hdfs-upload/README.md) for:
+
+- Adgang til clusteret og brug af K9s.
+- Upload af taxi- og vejrdata.
+- Historiske data fra 2009–2024 i `/historical`.
+- Nye data fra 2025 og frem i `/raw`.
+- Kontrol af uploads, genoptagelse og fejlfinding.
+
 # Deploy using helm
 
 ```console
