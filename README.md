@@ -10,6 +10,17 @@ helm upgrade --install taxi-platform deploy/helm/taxi-platform
 The existing `/processed/features` dataset already contains hourly pickup counts
 and weather features. ML training reads that Parquet snapshot directly.
 
+```
+
+## Port forward HDFS
+```
+kubectl -n bd-gr-02 port-forward svc/taxi-platform-namenode-0 9870:9870
+```
+
+## Port Forward Frontend
+```
+kubectl -n bd-gr-02 port-forward svc/taxi-platform-frontend 8080:80
+```
 The chart runs `taxi-platform-build-features` after the backing services are
 bootstrapped on install or upgrade. It uses the image in `sparkSql.image` and
 builds `/processed/features` from the historical HDFS inputs. If that output
