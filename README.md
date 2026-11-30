@@ -8,7 +8,7 @@ Se [uploadguiden](docs/hdfs-upload/README.md) for:
 - Nye data fra 2025 og frem i `/raw`.
 - Kontrol af uploads, genoptagelse og fejlfinding.
 
-# Deploy using helm
+## Deploy using helm
 
 ```console
 helm upgrade --install taxi-platform deploy/helm/taxi-platform
@@ -23,9 +23,14 @@ and weather features. ML training reads that Parquet snapshot directly.
 kubectl -n bd-gr-02 port-forward svc/taxi-platform-frontend 8080:80
 ```
 
+# HDFS
+- To access/manage the hdfs cluster port forward on the namenode and access it via localhost
+
+For your taxi project, writing Parquet directly to HDFS is enough if your Spark SQL job produces the data and your ML job is the main consumer. Hive becomes useful when several jobs, teammates, or SQL tools need to discover and query the same datasets by name.
+
 ## Port forward HDFS
 ```
-kubectl -n bd-gr-02 port-forward svc/taxi-platform-namenode-0 9870:9870
+kubectl -n bd-gr-02 port-forward pod/taxi-platform-namenode-0 9870:9870 
 ```
 
 The chart runs `taxi-platform-build-features` after the backing services are
@@ -48,8 +53,3 @@ upstream feature publishing schedule so training reads a completed snapshot.
 The trainer checks for 168 new hours by default before publishing a model.
 This CronJob covers training. Forecast scoring has its own input contract and
 submission command in [the ML README](components/spark-ml/README.md).
-
-# HDFS
-- To access/manage the hdfs cluster port forward on the namenode and access it via localhost
-
-For your taxi project, writing Parquet directly to HDFS is enough if your Spark SQL job produces the data and your ML job is the main consumer. Hive becomes useful when several jobs, teammates, or SQL tools need to discover and query the same datasets by name.
