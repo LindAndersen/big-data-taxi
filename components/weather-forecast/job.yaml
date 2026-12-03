@@ -1,0 +1,36 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: weather-forecast-
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      volumes:
+        - name: script
+          configMap:
+            name: central-park-forecast-script
+        - name: data
+          emptyDir: {}
+      initContainers:
+        - name: fetch
+          image: python:3.13-bookworm
+          command: ["sh", "-ec", "python /app/forecast.py > /data/forecast.jsonl"]
+          volumeMounts:
+            - {name: script, mountPath: /app, readOnly: true}
+            - {name: data, mountPath: /data}
+      containers:
+        - name: publish
+          image: apache/kafka:3.9.1
+          envFrom:
+            - configMapRef:
+                name: taxi-platform-pipeline-config
+          command: ["sh", "-ec"]
+          args:
+            - |
+              /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server "$KAFKA_BOOTSTRAP_SERVERS" --topic "$KAFKA_WEATHER_TOPIC" --sync < /data/forecast.jsonl
+              echo "Sent $(wc -l < /data/forecast.jsonl) forecasts to $KAFKA_WEATHER_TOPIC"
+          volumeMounts:
+            - {name: data, mountPath: /data, readOnly: true}
