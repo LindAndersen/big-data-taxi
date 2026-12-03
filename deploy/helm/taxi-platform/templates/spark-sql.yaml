@@ -1,0 +1,43 @@
+{{- if .Values.sparkSql.enabled }}
+{{- $sql := .Values.sparkSql }}
+{{- $hdfs := include "taxi-platform.hdfsUri" . }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-build-features
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "1"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      {{- with $sql.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: build-features
+          image: {{ required "sparkSql.image is required when sparkSql.enabled is true" $sql.image | quote }}
+          args:
+            - {{ printf "--taxi-dir=%s%s" $hdfs .Values.pipeline.hdfs.historicalTaxi | quote }}
+            - {{ printf "--weather-dir=%s%s" $hdfs .Values.pipeline.hdfs.historicalWeather | quote }}
+            - {{ printf "--zones=%s%s" $hdfs $sql.zonesPath | quote }}
+            - {{ printf "--out=%s%s" $hdfs $sql.outputPath | quote }}
+            - {{ printf "--start-year=%v" $sql.startYear | quote }}
+            - {{ printf "--end-year=%v" $sql.endYear | quote }}
+            - --strict
+            - --skip-existing
+          resources:
+            requests:
+              memory: 6Gi
+              ephemeral-storage: 1Gi
+            limits:
+              memory: 6Gi
+              ephemeral-storage: 3Gi
+{{- end }}
