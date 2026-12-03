@@ -2,7 +2,10 @@
 Spark Structured Streaming: Kafka -> PostgreSQL.
 
   taxi-events    -> number of trips per zone per hour -> table live_taxi
-  weather-events -> every weather reading as it is    -> table weather_forecasts
+  weather-events -> every hourly forecast as it is    -> table weather_forecasts
+
+Producers: components/Taxi-live (replayed taxi trips) and components/weather-forecast
+(Open-Meteo forecasts).
 
 Run locally:  python stream_to_postgres.py      (see README.md)
 In cluster:   live-streaming-deployment.yaml   (settings come from environment variables)
@@ -31,9 +34,10 @@ PG_PROPS = {
     "driver": "org.postgresql.Driver",
 }
 
-# Expected JSON in each Kafka message (see README.md). Extra fields are ignored.
-TAXI_SCHEMA = "pickup_at STRING, zone_id INT"
-WEATHER_SCHEMA = "observed_at STRING, temperature DOUBLE, precipitation DOUBLE, humidity DOUBLE, wind_speed DOUBLE"
+# The JSON fields we use from each Kafka message (see README.md). Other fields are ignored.
+TAXI_SCHEMA = "tpep_pickup_datetime STRING, PULocationID INT"
+WEATHER_SCHEMA = ("forecast_for STRING, fetched_at STRING, temperature_c DOUBLE, "
+                  "humidity_pct DOUBLE, wind_speed_kmh DOUBLE, precipitation_mm DOUBLE")
 
 spark = (
     SparkSession.builder.appName("live-streaming")
@@ -74,7 +78,10 @@ def append_to(table):
 # --- Taxi: count trips per zone per hour -------------------------------------------------
 trips = (
     read_kafka(TAXI_TOPIC, TAXI_SCHEMA)
-    .withColumn("pickup_ts", F.to_timestamp("pickup_at"))
+    .select(
+        F.to_timestamp("tpep_pickup_datetime").alias("pickup_ts"),  # New York clock time
+        F.col("PULocationID").alias("zone_id"),
+    )
     .where(F.col("pickup_ts").isNotNull() & F.col("zone_id").isNotNull())
 )
 
@@ -102,11 +109,20 @@ taxi_query = (
     .start()
 )
 
-# --- Weather: pass every reading straight through ----------------------------------------
+# --- Weather: pass every forecast straight through ---------------------------------------
+# A new forecast is fetched every day, so the same hour arrives several times.
+# All versions are kept; use the one with the newest fetched_at (see README.md).
 weather = (
     read_kafka(WEATHER_TOPIC, WEATHER_SCHEMA)
-    .withColumn("observed_at", F.to_timestamp("observed_at").cast("timestamp_ntz"))
-    .where(F.col("observed_at").isNotNull())
+    .select(
+        # "2026-12-04T00:00:00-05:00": keep the New York clock time, drop the offset,
+        # so it lines up with pickup_hour in live_taxi
+        F.to_timestamp(F.substring("forecast_for", 1, 19)).cast("timestamp_ntz").alias("forecast_hour"),
+        # when the forecast was fetched, in UTC
+        F.to_timestamp("fetched_at").cast("timestamp_ntz").alias("fetched_at_utc"),
+        "temperature_c", "humidity_pct", "wind_speed_kmh", "precipitation_mm",
+    )
+    .where(F.col("forecast_hour").isNotNull())
 )
 
 weather_query = (
