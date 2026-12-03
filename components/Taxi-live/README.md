@@ -30,6 +30,23 @@ Eksemplet læser ét minuts taxiafhentninger fra februar 2026 i HDFS og sender d
 python components/Taxi-live/producer.py --month 2026-02 --start 15T08:00 --end 15T08:01 --speed 10
 ```
 
+## Kør en forhåndsvisning i en pod
+
+Jobbet i `components/Taxi-live/pod` kører én afspilning i `bd-gr-02`. Det bruger en servicekonto med adgang til platformens NameNode-pod, Kafka-pod og pipeline-ConfigMap.
+
+Kør fra projektets rodmappe. Erstat billednavnet med et register og repository, som du kan skrive til, og som klyngen kan hente fra. Kør først den lokale test af billedet, og publicer derefter billedet og start jobbet.
+
+```powershell
+$image = 'REGISTRY/REPOSITORY/taxi-replay:0.1.0'
+docker build -t $image components/Taxi-live
+docker run --rm $image --help
+docker push $image
+(kubectl kustomize components/Taxi-live/pod) -replace 'image: taxi-replay:0\.1\.0', "image: $image" | kubectl apply -f -
+kubectl -n bd-gr-02 logs -f job/taxi-replay --pod-running-timeout=5m
+```
+
+Jobbet viser som standard afhentninger den 15. februar 2026 kl. 08.00–08.01 i loggen. For en ny kørsel kan du ændre argumenterne og give jobbet et nyt navn i `pod/replay.yaml`, før du anvender manifestet igen. Fjern `--preview` for at sende hændelserne til Kafka.
+
 ## Kommandolinjeparametre
 
 | Parameter | Beskrivelse |
