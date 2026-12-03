@@ -1,0 +1,40 @@
+# Runs stream_to_postgres.py in the cluster, the same way as the Spark SQL job:
+# public Spark image, script mounted from a ConfigMap, Spark in local mode in one pod.
+# Settings come from the chart's pipeline ConfigMap and Postgres Secret.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: live-streaming
+  namespace: bd-gr-02
+spec:
+  replicas: 1
+  strategy: { type: Recreate }    # never two copies sharing one checkpoint
+  selector:
+    matchLabels: { app: live-streaming }
+  template:
+    metadata:
+      labels: { app: live-streaming }
+    spec:
+      containers:
+        - name: live-streaming
+          image: apache/spark:4.0.0-python3
+          command:
+            - /opt/spark/bin/spark-submit
+            - --conf=spark.jars.ivy=/tmp/.ivy2
+            - --packages=org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.0,org.postgresql:postgresql:42.7.4
+            - /app/stream_to_postgres.py
+          env:
+            - { name: HOME, value: /tmp }
+            - { name: CHECKPOINT_DIR, value: "hdfs://taxi-platform-namenode:8020/checkpoints/live-streaming" }
+          envFrom:
+            - configMapRef: { name: taxi-platform-pipeline-config }
+            - secretRef: { name: taxi-platform-postgresql }
+          volumeMounts:
+            - { name: script, mountPath: /app }
+          resources:
+            # ephemeral-storage: if we use too much disk only our pod is evicted, not the shared node
+            requests: { memory: 2Gi, ephemeral-storage: 1Gi }
+            limits: { memory: 2Gi, ephemeral-storage: 2Gi }
+      volumes:
+        - name: script
+          configMap: { name: live-streaming-script }
