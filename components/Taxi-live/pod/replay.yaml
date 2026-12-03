@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: taxi-replay
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: taxi-replay
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    resourceNames: ["taxi-platform-namenode-0", "taxi-platform-kafka-0"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    resourceNames: ["taxi-platform-namenode-0", "taxi-platform-kafka-0"]
+    verbs: ["get", "create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["taxi-platform-pipeline-config"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: taxi-replay
+subjects:
+  - kind: ServiceAccount
+    name: taxi-replay
+    namespace: bd-gr-02
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: taxi-replay
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: taxi-replay
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      serviceAccountName: taxi-replay
+      restartPolicy: Never
+      containers:
+        - name: producer
+          image: taxi-replay:0.1.0
+          args: ["--month", "2026-02", "--start", "15T08:00", "--end", "15T08:01", "--speed", "10", "--preview"]
