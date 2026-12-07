@@ -1,10 +1,18 @@
 # Spark SQL
 
-Batch job that builds the training feature table for the MLlib component.
+One-time batch job (`build_features.py`) that turns the historical data into
+1. the training feature table for the MLlib component, and
+2. the history the live side needs in PostgreSQL (with `--postgres`).
+
+Both outputs are built from the same cleaned hourly counts and weather, so they always agree.
+The feature logic is in `features.py`, shared with the recurring job that adds new
+(2025+) observations from Postgres to the training table.
 
 **In:**  `/historical/taxi` (monthly Yellow Taxi parquet), `/historical/weather` (NOAA LCD CSV per year),
 `/historical/reference/taxi_zone_lookup.csv`
-**Out:** `/processed/features` (parquet, partitioned by `year`)
+**Out:** `/processed/features` (parquet, partitioned by `year`), and with `--postgres` the tables below
+
+### `/processed/features`
 
 One row per Manhattan zone per hour. Hours with no trips are included with `trip_count = 0`.
 
@@ -19,11 +27,29 @@ One row per Manhattan zone per hour. Hours with no trips are included with `trip
 | `temperature` | double | Degrees C |
 | `precipitation` | double | Trace ("T") counted as 0.0 |
 | `humidity` | double | Relative humidity, % |
-| `wind_speed` | double | As reported by NOAA LCD |
+| `wind_speed` | double | km/h (NOAA reports m/s; converted to match the Open-Meteo forecasts) |
+
+### PostgreSQL (with `--postgres`)
+
+Same format as the streaming job's tables (`live-streaming/stream_to_postgres.py`), so history
+and live data line up. Both tables are replaced on every run (truncate + insert).
+
+| Table | Columns | Matches |
+|---|---|---|
+| `historical_taxi` | `zone_id` int, `pickup_hour` timestamp_ntz, `trip_count` long. Only zone-hours with trips. | `live_taxi` |
+| `weather_observations` | `observation_hour` timestamp_ntz, `temperature_c`, `humidity_pct`, `wind_speed_kmh`, `precipitation_mm` | units/names of `weather_forecasts` |
+
+Connection settings come from the same environment variables as the streaming job:
+`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB` (pipeline ConfigMap) and
+`POSTGRES_USER`, `POSTGRES_PASSWORD` (Secret `taxi-platform-postgresql`).
+Table names can be changed with `--pg-taxi-table` / `--pg-weather-table`.
 
 Notes
 - Default range is 2017-2024. Zone IDs (`PULocationID`) do not exist in the 2009 to mid-2016 files, which only have pickup coordinates.
-- Only hourly `FM-15` weather reports are used; missing hours are filled with the last known reading.
+- Only hourly `FM-15` weather reports are used; missing hours are filled with the last known reading
+  (in the feature table only; Postgres gets the hours that were actually reported).
+- All weather is metric. The job stops if a weather year's mean temperature is above 30, which
+  would mean an imperial (Fahrenheit) LCD export.
 - Each taxi month is read and aggregated on its own, so schema differences between years do not matter.
 - 2025 is kept out of `/historical`; it is the data replayed by the streaming part.
 
@@ -36,7 +62,7 @@ python build_features.py --start-year 2023 --end-year 2023
 ```
 
 Defaults read from `data/` and write to `out/features` (both git-ignored). Needs one taxi parquet,
-the matching weather CSV and `taxi_zone_lookup.csv` in `data/`.
+the matching weather CSV and `taxi_zone_lookup.csv` in `data/`. Without `--postgres` no database is needed.
 
 ## Publish and deploy with Helm
 
@@ -49,7 +75,7 @@ docker buildx build --platform linux/amd64 --push \
 helm upgrade --install taxi-platform deploy/helm/taxi-platform
 ```
 
-The Helm job uses the script packaged in the image. The historical files must
+The Helm job uses the scripts packaged in the image. It does not pass `--postgres` yet. The historical files must
 already be in HDFS when the job creates a fresh snapshot. An existing snapshot
 with `_SUCCESS` is reused. If the output directory exists without `_SUCCESS`,
 the job fails and leaves it available for inspection. For a private Docker Hub
@@ -58,16 +84,46 @@ image, list the existing Kubernetes pull secret in `sparkSql.imagePullSecrets`.
 ## Run the standalone job in the cluster
 
 The standalone Job runs the script in the public `apache/spark`
-image and mounts `build_features.py` from a ConfigMap (re-create it whenever the script changes):
+image and mounts the scripts from a ConfigMap (re-create it whenever a script changes):
 
 ```console
 kubectl -n bd-gr-02 create configmap build-features-script \
-    --from-file=build_features.py=build_features.py --dry-run=client -o yaml | kubectl apply -f -
+    --from-file=build_features.py=build_features.py --from-file=features.py=features.py \
+    --from-file=prepare_training_observations.py=prepare_training_observations.py \
+    --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f build-features-job.yaml
 kubectl -n bd-gr-02 logs -f job/build-features
 kubectl -n bd-gr-02 delete job build-features     # before re-running
 ```
 
-`build-features-job.yaml` is set up for 2017–2024 and writes `/processed/features`.
+`build-features-job.yaml` is set up for 2017–2024 and writes `/processed/features` plus the
+Postgres tables `historical_taxi` and `weather_observations`.
 Change the year range and output path for a smaller run. The job runs Spark in
 local mode inside one pod. The standalone job overwrites its output path.
+
+## Recurring job: new observations for retraining
+
+`prepare_training_observations.py` adds the hours observed since the last run to
+`/processed/features`, so the MLlib job retrains on history + new data. Run it shortly before
+each training run (`prepare-training-cronjob.yaml`, starts suspended).
+
+**In:** Postgres `live_taxi` (streaming job) and `weather_forecasts`, read over JDBC with a
+query so Postgres only returns the new hours.
+**Out:** appended to `/processed/features`, same schema and same feature logic (`features.py`).
+
+- **Which hours:** from the hour after the newest one already in `/processed/features` (or
+  `--start`, default 2025-01-01, on the first run) up to, but not including, the newest hour in
+  `live_taxi`. The newest hour is left for the next run in case the stream is still writing it.
+  A second run with nothing new does nothing.
+- **Weather = forecasts:** for each hour, the newest forecast fetched *before* the hour started,
+  so no future information leaks into training. (The 2017–2024 data uses observed weather; this
+  mismatch is a known limitation.)
+- Manhattan is filtered again here, and a zone-hour written twice by the stream counts once.
+- Hours with no forecast before them are dropped with a warning.
+- `--dry-run` shows the new rows without writing them.
+
+```console
+kubectl apply -f prepare-training-cronjob.yaml
+kubectl -n bd-gr-02 create job --from=cronjob/prepare-training-observations prepare-manual
+kubectl -n bd-gr-02 logs -f job/prepare-manual
+```
