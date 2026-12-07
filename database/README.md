@@ -23,6 +23,11 @@ kubectl -n bd-gr-02 exec -i taxi-platform-postgresql-0 -- sh -c \
   < database/seed_zones.sql
 ```
 
+## Port-forward PostgreSQL
+```
+kubectl -n bd-gr-02 port-forward svc/taxi-platform-postgresql 5432:5432
+```
+
 ## Enter PostgreSQL client
 ```
 kubectl -n bd-gr-02 exec -it taxi-platform-postgresql-0 -- sh -c \

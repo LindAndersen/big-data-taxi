@@ -6,9 +6,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ZoneMapMetric } from '../components/taxi-zone-map'
-import { summarizeDemand } from '../lib/demand-calculations'
 import { demandService } from '../services'
 import { Overview } from './overview'
+import { createApiFetch } from '../test/api-fixtures'
 
 vi.mock('recharts', async (original) => {
   const actual = await original<typeof import('recharts')>()
@@ -27,7 +27,7 @@ const geometry = JSON.parse(geometryJson)
 let client: QueryClient
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0, gcTime: 0 } } })
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json(geometry)))
+  vi.stubGlobal('fetch', vi.fn(createApiFetch(geometry)))
 })
 afterEach(() => { cleanup(); client.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
@@ -48,15 +48,15 @@ describe('Overview ranges and analytical views', () => {
     await screen.findByRole('region', { name: 'Predicted pickups' })
     const summary = await demandService.getSummary({ startDate: '2025-01-08', endDate: '2025-01-14' })
     expect(screen.getByRole('region', { name: 'Overview timeframe' }).textContent).toContain('Wed, Jan 8, 2025 – Tue, Jan 14, 2025')
-    expect(screen.getByRole('region', { name: 'Predicted pickups' }).textContent).toContain(summary.totals.predictedPickups.toLocaleString('en-US'))
+    expect(screen.getByRole('region', { name: 'Predicted pickups' }).textContent).toContain(summary.totals.predictedPickups!.toLocaleString('en-US'))
     expect(screen.getByRole('region', { name: 'Observed pickups' }).textContent).toContain(summary.totals.observedPickups!.toLocaleString('en-US'))
     expect(screen.getByRole('region', { name: 'MAE' }).textContent).toContain(summary.evaluation.mae!.toLocaleString('en-US', { maximumFractionDigits: 1 }))
     expect(screen.getByRole('region', { name: 'WAPE' }).textContent).toContain(`${summary.evaluation.wape!.toLocaleString('en-US', { maximumFractionDigits: 1 })}%`)
-    expect(screen.getByLabelText('Observation coverage').textContent).toContain('11,592 completed zone-hours evaluated')
+    expect(screen.getByLabelText('Observation coverage').textContent).toContain('144 completed zone-hours evaluated')
     expect(screen.getByRole('region', { name: 'Daily demand trend' })).toBeTruthy()
     const axisTicks = within(screen.getByRole('region', { name: 'Daily demand trend' })).getAllByText(/^\d{1,3}(,\d{3})*$/)
       .map((tick) => Number(tick.textContent!.replaceAll(',', '')))
-    const visibleValues = summary.daily.flatMap((day) => [day.predictedPickups, day.observedPickups!])
+    const visibleValues = summary.daily.flatMap((day) => [day.predictedPickups, day.observedPickups].filter((value): value is number => value !== null))
     expect(Math.min(...axisTicks)).toBeGreaterThan(Math.min(...visibleValues) * 0.9)
     expect(Math.min(...axisTicks)).toBeLessThanOrEqual(Math.min(...visibleValues))
     expect(Math.max(...axisTicks)).toBeGreaterThanOrEqual(Math.max(...visibleValues))
@@ -68,7 +68,7 @@ describe('Overview ranges and analytical views', () => {
     showOverview()
     await screen.findByRole('region', { name: 'Predicted pickups' })
     await userEvent.click(screen.getByRole('button', { name: 'Last 30 days' }))
-    await waitFor(() => expect(screen.getByLabelText('Observation coverage').textContent).toContain('49,680 completed zone-hours evaluated'))
+    await waitFor(() => expect(screen.getByLabelText('Observation coverage').textContent).toContain('144 completed zone-hours evaluated'))
     expect(screen.getByRole('region', { name: 'Overview timeframe' }).textContent).toContain('Mon, Dec 16, 2024')
     const before = screen.getByRole('region', { name: 'Predicted pickups' }).textContent
     await applyRange('2025-01-16', '2025-01-14')
@@ -80,11 +80,11 @@ describe('Overview ranges and analytical views', () => {
     showOverview()
     await screen.findByRole('region', { name: 'Predicted pickups' })
     await applyRange('2025-01-14', '2025-01-16')
-    await waitFor(() => expect(screen.getByLabelText('Observation coverage').textContent).toContain('2,829 completed zone-hours evaluated'))
+    await waitFor(() => expect(screen.getByLabelText('Observation coverage').textContent).toContain('108 completed zone-hours evaluated'))
     expect(screen.getByRole('region', { name: 'Observed pickups' }).textContent).toContain('Includes current observations so far')
     const summary = await demandService.getSummary({ startDate: '2025-01-14', endDate: '2025-01-16' })
     expect(screen.getByRole('region', { name: 'MAE' }).textContent).toContain(summary.evaluation.mae!.toLocaleString('en-US', { maximumFractionDigits: 1 }))
-    expect(screen.getByLabelText('Observation coverage').textContent).toContain('69 partial')
+    expect(screen.getByLabelText('Observation coverage').textContent).toContain('3 partial')
   })
 
   it('shows unavailable actuals, metrics, and rankings for a future-only range, while retaining forecasts', async () => {
@@ -122,8 +122,9 @@ describe('Overview ranges and analytical views', () => {
   })
 
   it('distinguishes a truly empty dataset from future forecasts with no actuals', async () => {
-    vi.spyOn(demandService, 'getSummary').mockResolvedValue(summarizeDemand([], { startDate: '2025-01-08', endDate: '2025-01-14' }, '2025-01-15T22:30:00Z'))
     showOverview()
+    await screen.findByRole('region', { name: 'Predicted pickups' })
+    await applyRange('2025-01-18', '2025-01-19')
     expect(await screen.findByText('No demand data is available for this range.')).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Predicted pickups' })).toBeNull()
   })

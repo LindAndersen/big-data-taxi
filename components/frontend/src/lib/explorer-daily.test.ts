@@ -11,7 +11,7 @@ describe('daily demand map', () => {
   const intervals = getDayIntervals('2025-01-15')
   const rows: HourlyDemand[] = [
     { zoneId: 43, interval: intervals[0], predictedPickups: 100, observation: { status: 'complete', pickups: 80 } },
-    { zoneId: 43, interval: intervals[17], predictedPickups: 200, observation: { status: 'partial', pickups: 40, observedThrough: '2025-01-15T22:30:00Z' } },
+    { zoneId: 43, interval: intervals[17], predictedPickups: 200, observation: { status: 'partial', pickups: 40 } },
     { zoneId: 43, interval: intervals[18], predictedPickups: 300, observation: { status: 'unavailable', pickups: null } },
     { zoneId: 161, interval: intervals[0], predictedPickups: 5, observation: { status: 'complete', pickups: 0 } },
   ]
@@ -52,7 +52,7 @@ describe('daily demand map', () => {
 })
 
 describe('daily comparisons', () => {
-  const totals: DemandTotals = { predictedPickups: 100, observedPickups: 80, completedObservedPickups: 80, completedZoneHours: 24, partialZoneHours: 0, unavailableZoneHours: 0 }
+  const totals: DemandTotals = { predictedPickups: 100, predictedZoneHours: 24, observedPickups: 80, completedObservedPickups: 80, completedZoneHours: 24, partialZoneHours: 0, unavailableZoneHours: 0 }
   it('compares only a complete day, preserving valid observed zero', () => {
     expect(getDailyDifference(totals, 24)).toBe(-20)
     expect(getDailyDifference({ ...totals, observedPickups: 0, completedObservedPickups: 0 }, 24)).toBe(-100)
@@ -63,6 +63,8 @@ describe('daily comparisons', () => {
     expect(getDailyDifference({ ...totals, completedZoneHours: 23 }, 24)).toBeNull()
     expect(getDailyDifference({ ...totals, observedPickups: null }, 24)).toBeNull()
     expect(getDailyDifference(totals, 0)).toBeNull()
+    expect(getDailyDifference({ ...totals, predictedPickups: null, predictedZoneHours: 0 }, 24)).toBeNull()
+    expect(getDailyDifference({ ...totals, predictedZoneHours: 23 }, 24)).toBeNull()
   })
 })
 

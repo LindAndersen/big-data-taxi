@@ -41,9 +41,10 @@ describe('selected-hour comparison', () => {
     expect(getCompletedDifference({ ...hour, observation: { status: 'complete', pickups: 120 } }, clock.asOf)).toBe(20)
   })
   it('never compares partial, unavailable, or not-yet-ended actuals against a full forecast', () => {
-    expect(getCompletedDifference({ ...hour, observation: { status: 'partial', pickups: 20, observedThrough: clock.asOf } }, clock.asOf)).toBeNull()
+    expect(getCompletedDifference({ ...hour, observation: { status: 'partial', pickups: 20 } }, clock.asOf)).toBeNull()
     expect(getCompletedDifference({ ...hour, observation: { status: 'unavailable', pickups: null } }, clock.asOf)).toBeNull()
     expect(getCompletedDifference(hour, hour.interval.start)).toBeNull()
     expect(getCompletedDifference(hour, hour.interval.end)).toBe(-20)
+    expect(getCompletedDifference({ ...hour, predictedPickups: null }, clock.asOf)).toBeNull()
   })
 })

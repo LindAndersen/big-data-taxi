@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Clock3 } from 'lucide-react'
 import type { ClockSnapshot } from '../types/time'
 import { getCompletedDateRange, TAXI_TIME_ZONE } from '../lib/time'
+import { hasCompletePredictions } from '../lib/demand-calculations'
 import { useDemoClock } from '../hooks/use-explorer-data'
 import { useOverviewData } from '../hooks/use-overview-data'
 import { Card } from '../components/ui/card'
@@ -33,12 +34,12 @@ function OverviewContent({ clock }: { clock: ClockSnapshot }) {
             <SummaryCards summary={query.data} />
             <div className="rounded-lg border border-border bg-white px-4 py-3 text-[11px] leading-relaxed text-muted-foreground" aria-label="Observation coverage">
               <p><span className="font-medium text-foreground">{query.data.evaluation.sampleCount.toLocaleString('en-US')} completed zone-hours evaluated.</span> MAE and WAPE exclude partial and unavailable intervals and never count All Zones aggregates.</p>
-              <p className="mt-1">{query.data.totals.partialZoneHours.toLocaleString('en-US')} partial and {query.data.totals.unavailableZoneHours.toLocaleString('en-US')} unavailable zone-hours in the selected range. Forecast totals cover the entire range; observed totals include only available counts through {snapshot}.</p>
+              <p className="mt-1">{query.data.totals.partialZoneHours.toLocaleString('en-US')} partial and {query.data.totals.unavailableZoneHours.toLocaleString('en-US')} unavailable zone-hours in the selected range. {hasCompletePredictions(query.data.totals) ? 'Forecast totals cover the entire range' : 'Forecast totals include available predictions only'}; observed totals include only available counts through {snapshot}.</p>
             </div>
             <div className="grid gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]"><DemandTrend summary={query.data} /><EvaluationTrend summary={query.data} /></div>
             <GeographicOverview summary={query.data} />
             <details className="rounded-xl border border-border bg-white p-5 text-xs text-muted-foreground"><summary className="cursor-pointer font-medium text-foreground">How forecast performance is measured</summary><div className="mt-3 space-y-2 leading-relaxed"><p>MAE = sum of absolute zone-hour errors ÷ eligible zone-hour count. Its unit is pickups per zone-hour.</p><p>WAPE = sum of absolute zone-hour errors ÷ sum of actual pickups × 100. N/A means there are no eligible observations or, for WAPE, summed actuals are zero.</p><p>For example, over-prediction in one zone does not cancel under-prediction in another. Busiest day and zone rankings use completed actuals only; current dates may have partial-day coverage.</p></div></details>
-            <p className="text-[10px] text-muted-foreground">Deterministic mock data · {query.data.zoneCount} Manhattan taxi zones · New York calendar dates</p>
+            <p className="text-[10px] text-muted-foreground">Database demo data via API · {query.data.zoneCount} zones with stored data · New York calendar dates</p>
           </>}
   </div>
 }

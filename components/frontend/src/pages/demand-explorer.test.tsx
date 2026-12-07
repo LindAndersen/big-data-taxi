@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ZoneMapMetric } from '../components/taxi-zone-map'
 import { demandService, clockService, weatherService } from '../services'
 import { DemandExplorer } from './demand-explorer'
+import { createApiFetch } from '../test/api-fixtures'
 
 // Keep the real chart and interaction bands; replace only container measurement,
 // which jsdom cannot supply. Actual responsive sizing is checked in the browser.
@@ -35,7 +36,7 @@ let client: QueryClient
 
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0, gcTime: 0 } } })
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json(geometry)))
+  vi.stubGlobal('fetch', vi.fn(createApiFetch(geometry)))
 })
 
 afterEach(() => {
@@ -64,7 +65,7 @@ describe('daily map and optional hourly details', () => {
     expect(panel().textContent).toContain('Full-day weather summary')
     expect(panel().textContent).toContain('Temperature range')
     expect(screen.getByRole('button', { name: 'Observed' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByLabelText('Map observation period').textContent).toContain('17:30')
+    expect(screen.getByLabelText('Map observation period').textContent).toContain('12:00')
     expect(screen.queryByRole('button', { name: 'Clear hour selection' })).toBeNull()
     expect(screen.getAllByRole('button', { name: /^Select \d/ }).every((button) => button.getAttribute('aria-pressed') === 'false')).toBe(true)
   })
@@ -86,7 +87,7 @@ describe('daily map and optional hourly details', () => {
     await user.click(hour)
     expect(screen.getByRole('region', { name: 'Daily demand details' })).toBeTruthy()
     expect(screen.getByLabelText('Map Central Park demand').textContent).toBe(String(observed))
-    expect(within(panel()).getByText(park.hours.reduce((sum, row) => sum + row.predictedPickups, 0).toLocaleString('en-US'))).toBeTruthy()
+    expect(within(panel()).getByText(park.hours.reduce((sum, row) => sum + row.predictedPickups!, 0).toLocaleString('en-US'))).toBeTruthy()
   })
 
   it('changes only the map metric when toggled, with the same scale across dates and metrics', async () => {
@@ -97,7 +98,7 @@ describe('daily map and optional hourly details', () => {
     const details = panel().textContent
     await user.click(screen.getByRole('button', { name: 'Predicted' }))
     const park = await demandService.getHourlyDemand({ date: '2025-01-15', zoneId: 43 })
-    expect(screen.getByLabelText('Map Central Park demand').textContent).toBe(String(park.hours.reduce((sum, row) => sum + row.predictedPickups, 0)))
+    expect(screen.getByLabelText('Map Central Park demand').textContent).toBe(String(park.hours.reduce((sum, row) => sum + row.predictedPickups!, 0)))
     expect(screen.getByLabelText('Map daily maximum').textContent).toBe(maximum)
     expect(panel().textContent).toBe(details)
     expect(screen.getByLabelText('Map observation period').textContent).toContain('Full day')
@@ -121,8 +122,8 @@ describe('daily map and optional hourly details', () => {
     expect(panel().textContent).toContain('Not yet available')
     await user.click(screen.getByRole('button', { name: 'Predicted' }))
     const park = await demandService.getHourlyDemand({ date: '2025-01-16', zoneId: 43 })
-    expect(screen.getByLabelText('Map Central Park demand').textContent).toBe(String(park.hours.reduce((sum, row) => sum + row.predictedPickups, 0)))
-    expect(within(panel()).getByText(park.hours[14].predictedPickups.toLocaleString('en-US'))).toBeTruthy()
+    expect(screen.getByLabelText('Map Central Park demand').textContent).toBe(String(park.hours.reduce((sum, row) => sum + row.predictedPickups!, 0)))
+    expect(within(panel()).getByText(park.hours[14].predictedPickups!.toLocaleString('en-US'))).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Today' }))
     await waitFor(() => expect((screen.getByRole('button', { name: 'Observed' }) as HTMLButtonElement).disabled).toBe(false))
     await user.click(screen.getByRole('button', { name: 'Observed' }))
@@ -165,7 +166,7 @@ describe('daily map and optional hourly details', () => {
     expect(panel().textContent).toContain('Central Park')
     expect(screen.queryByRole('button', { name: 'Clear hour selection' })).toBeNull()
     const park = await demandService.getHourlyDemand({ date: '2025-01-14', zoneId: 43 })
-    const predicted = park.hours.reduce((sum, row) => sum + row.predictedPickups, 0)
+    const predicted = park.hours.reduce((sum, row) => sum + row.predictedPickups!, 0)
     const observed = park.hours.reduce((sum, row) => sum + (row.observation.pickups ?? 0), 0)
     const diff = observed - predicted
     expect(panel().textContent).toContain(`Actual − predicted${diff > 0 ? '+' : ''}${diff.toLocaleString('en-US')}`)
@@ -179,15 +180,24 @@ describe('daily map and optional hourly details', () => {
     const user = userEvent.setup()
     showExplorer()
     await screen.findByRole('region', { name: 'Daily demand details' })
-    await user.click(screen.getByRole('button', { name: 'Select 14:00–15:00 (UTC-05:00)' }))
+    await user.click(screen.getByRole('button', { name: 'Select 11:00–12:00 (UTC-05:00)' }))
     expect(panel().textContent).toContain('Completed')
-    await user.click(screen.getByRole('button', { name: 'Select 17:00–18:00 (UTC-05:00)' }))
+    await user.click(screen.getByRole('button', { name: 'Select 12:00–13:00 (UTC-05:00)' }))
     expect(panel().textContent).toContain('Observed so far')
     expect(panel().textContent).toContain('no forecast difference is calculated')
     expect(panel().textContent).toContain('Actual − predictedN/A')
   })
 
   it('keeps DST hours distinct and resets selection when navigating to another DST date', async () => {
+    const apiFetch = createApiFetch(geometry)
+    vi.stubGlobal('fetch', vi.fn(async (input) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/predictions') return Response.json([{
+        pickup_hour: url.searchParams.get('start'), zone_id: 43,
+        prediction_as_of: '2025-01-12T00:00:00Z', predicted_pickups: 10, model_version: 'dst-fixture',
+      }])
+      return apiFetch(input)
+    }))
     const user = userEvent.setup()
     showExplorer()
     await screen.findByRole('region', { name: 'Daily demand details' })
@@ -238,12 +248,18 @@ describe('Explorer loading, error, and empty states', () => {
     expect(screen.queryByRole('button', { name: 'Retry weather' })).toBeNull()
   })
 
-  it('shows an empty response rather than stale graph or panel values', async () => {
-    const response = await demandService.getHourlyDemand({ date: '2025-01-15', zoneId: null })
-    vi.spyOn(demandService, 'getHourlyDemand').mockResolvedValue({ ...response, hours: [], zoneHours: [] })
+  it('shows an empty response for unseeded dates or zones rather than stale graph or panel values', async () => {
     showExplorer()
+    await screen.findByRole('region', { name: 'Daily demand details' })
+    fireEvent.change(screen.getByLabelText('Selected date'), { target: { value: '2025-01-18' } })
     expect(await screen.findByText('No hourly observations or forecasts are available for this selection.')).toBeTruthy()
     expect(screen.queryByRole('region', { name: /^(Daily demand|Selected hour) details$/ })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await screen.findByRole('region', { name: 'Daily demand details' })
+    await userEvent.selectOptions(screen.getByLabelText('Selected zone'), '4')
+    expect(await screen.findByText('No hourly observations or forecasts are available for this selection.')).toBeTruthy()
+    await userEvent.selectOptions(screen.getByLabelText('Selected zone'), '43')
+    expect(await screen.findByRole('region', { name: 'Daily demand details' })).toBeTruthy()
   })
 
   it('can retry the clock and handles a missing weather interval', async () => {

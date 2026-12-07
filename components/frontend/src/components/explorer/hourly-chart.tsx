@@ -21,13 +21,16 @@ export function HourlyChart({ hours, selectedStart, zoneName, onSelectHour }: Ho
     const sameHour = hours.filter((other) => other.interval.hour === hour.interval.hour)
     const occurrence = sameHour.findIndex((other) => other.interval.start === hour.interval.start)
     return {
-      x: index + 0.5,
+      // Completed observations and predictions use the interval end.
+      x: index + 1,
       tick: String(hour.interval.hour).padStart(2, '0') + (sameHour.length > 1 ? String.fromCharCode(97 + occurrence) : ''),
       predicted: hour.predictedPickups,
       actual: hour.observation.status === 'complete' ? hour.observation.pickups : null,
       partial: hour.observation.status === 'partial' ? hour.observation.pickups : null,
     }
   })
+  // Partial observations describe the ongoing interval, so center their markers.
+  const partialData = data.map((point, index) => ({ x: index + 0.5, partial: point.partial }))
 
   function navigateHour(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const target = event.key === 'ArrowRight' ? Math.min(hours.length - 1, index + 1)
@@ -54,11 +57,11 @@ export function HourlyChart({ hours, selectedStart, zoneName, onSelectHour }: Ho
           <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 700, height: 260 }}>
             <LineChart data={data} margin={{ top: 16, right: 16, left: 8, bottom: 8 }} accessibilityLayer={false}>
               <CartesianGrid vertical={false} stroke="#e6ece8" strokeDasharray="3 3" />
-              <XAxis type="number" dataKey="x" domain={[0, hours.length]} ticks={data.map((point) => point.x)} tickFormatter={(x: number) => data[Math.floor(x)]?.tick ?? ''} interval={0} tick={{ fontSize: 9, fill: '#738078' }} tickLine={false} axisLine={false} height={28} />
+              <XAxis type="number" dataKey="x" domain={[0, hours.length]} ticks={hours.map((_, index) => index)} tickFormatter={(x: number) => data[x]?.tick ?? ''} interval={0} tick={{ fontSize: 9, fill: '#738078' }} tickLine={false} axisLine={false} height={28} />
               <YAxis width={44} allowDecimals={false} tick={{ fontSize: 10, fill: '#738078' }} tickFormatter={(value: number) => Intl.NumberFormat('en-US', { notation: 'compact' }).format(value)} tickLine={false} axisLine={false} />
-              <Line type="linear" dataKey="predicted" stroke="#1b7b69" strokeWidth={2.5} dot={false} activeDot={false} isAnimationActive={false} />
+              <Line type="linear" dataKey="predicted" stroke="#1b7b69" strokeWidth={2.5} dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />
               <Line type="linear" dataKey="actual" stroke="#f28b38" strokeWidth={2.5} dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />
-              <Line dataKey="partial" stroke="#f28b38" dot={{ r: 4, strokeWidth: 2, fill: '#ffffff' }} activeDot={false} connectNulls={false} isAnimationActive={false} />
+              <Line type="linear" data={partialData} dataKey="partial" stroke="#f28b38" dot={{ r: 4, strokeWidth: 2, fill: '#ffffff' }} activeDot={false} connectNulls={false} isAnimationActive={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -70,7 +73,7 @@ export function HourlyChart({ hours, selectedStart, zoneName, onSelectHour }: Ho
             aria-label={`Select ${hour.interval.label}`}
             aria-pressed={hour.interval.start === selectedStart}
             tabIndex={index === Math.max(0, selectedIndex) ? 0 : -1}
-            title={`${hour.interval.label}\nPredicted: ${hour.predictedPickups.toLocaleString('en-US')} pickups\n${hour.observation.status === 'unavailable' ? 'Actual: unavailable' : `${hour.observation.status === 'partial' ? 'Observed so far' : 'Actual'}: ${hour.observation.pickups.toLocaleString('en-US')} pickups`}`}
+            title={`${hour.interval.label}\nPredicted: ${hour.predictedPickups === null ? 'unavailable' : `${hour.predictedPickups.toLocaleString('en-US')} pickups`}\n${hour.observation.status === 'unavailable' ? 'Actual: unavailable' : `${hour.observation.status === 'partial' ? 'Observed so far' : 'Actual'}: ${hour.observation.pickups.toLocaleString('en-US')} pickups`}`}
             className={cn('h-full min-w-0 cursor-crosshair border-x border-transparent outline-none hover:bg-teal-600/5 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-700', hour.interval.start === selectedStart && 'border-teal-700/70 bg-teal-600/10')}
             onClick={() => onSelectHour(selectedStart === hour.interval.start ? null : hour.interval.start)}
             onKeyDown={(event) => navigateHour(event, index)}

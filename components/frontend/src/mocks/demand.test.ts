@@ -24,22 +24,22 @@ describe('deterministic demand fixtures', () => {
   it('contains plausible zone-specific integer counts, with stronger commuting demand in Midtown', () => {
     const rows = generateDemand(zones, '2025-01-14', DEFAULT_DEMO_NOW)
     expect(rows).toHaveLength(72)
-    expect(rows.every((row) => Number.isInteger(row.predictedPickups) && row.predictedPickups >= 0
+    expect(rows.every((row) => Number.isInteger(row.predictedPickups) && row.predictedPickups! >= 0
       && row.observation.pickups !== null && Number.isInteger(row.observation.pickups) && row.observation.pickups >= 0)).toBe(true)
     const midtown = rows.filter((row) => row.zoneId === 161)
     expect(midtown.find((row) => row.interval.hour === 18)!.predictedPickups)
-      .toBeGreaterThan(midtown.find((row) => row.interval.hour === 3)!.predictedPickups)
+      .toBeGreaterThan(midtown.find((row) => row.interval.hour === 3)!.predictedPickups!)
     expect(midtown.find((row) => row.interval.hour === 12)!.predictedPickups)
-      .toBeGreaterThan(rows.find((row) => row.zoneId === 43 && row.interval.hour === 12)!.predictedPickups)
+      .toBeGreaterThan(rows.find((row) => row.zoneId === 43 && row.interval.hour === 12)!.predictedPickups!)
   })
 
   it('reveals completed, partial, and unavailable hours against one fixed instant', () => {
     const rows = generateDemand([zones[0]], '2025-01-15', DEFAULT_DEMO_NOW)
-    expect(rows.filter((row) => row.observation.status === 'complete')).toHaveLength(17)
+    expect(rows.filter((row) => row.observation.status === 'complete')).toHaveLength(12)
     expect(rows.filter((row) => row.observation.status === 'partial')).toHaveLength(1)
-    expect(rows.filter((row) => row.observation.status === 'unavailable')).toHaveLength(6)
-    expect(rows[17].observation.status).toBe('partial')
-    expect(rows[18].observation).toEqual({ status: 'unavailable', pickups: null })
+    expect(rows.filter((row) => row.observation.status === 'unavailable')).toHaveLength(11)
+    expect(rows[12].observation.status).toBe('partial')
+    expect(rows[13].observation).toEqual({ status: 'unavailable', pickups: null })
     expect(generateDemand(zones, '2025-01-16', DEFAULT_DEMO_NOW).every((row) => row.observation.pickups === null)).toBe(true)
   })
 

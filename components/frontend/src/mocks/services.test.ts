@@ -5,6 +5,7 @@ import { parseZones } from '../lib/geography'
 import type { ZoneService } from '../services/zones'
 import { createMockClockService, DEFAULT_DEMO_NOW } from './clock'
 import { createMockDemandService, mockWeatherService } from './services'
+import { createApiFetch } from '../test/api-fixtures'
 
 const geometry = parseZones(JSON.parse(readFileSync(new URL('../../public/data/manhattan-zones.geojson', import.meta.url), 'utf8')))
 const zones: ZoneService = { getZones: async () => geometry }
@@ -21,7 +22,7 @@ describe('fixed mock clock', () => {
     const custom = createMockClockService('2025-11-02T01:30:00-04:00')
     expect(await custom.getCurrentTime()).toEqual({ asOf: '2025-11-02T05:30:00Z', timeZone: 'America/New_York' })
     expect(await custom.getCurrentTime()).toEqual(await custom.getCurrentTime())
-    expect(await clock.getCurrentTime()).toEqual({ asOf: '2025-01-15T22:30:00Z', timeZone: 'America/New_York' })
+    expect(await clock.getCurrentTime()).toEqual({ asOf: '2025-01-15T17:00:00Z', timeZone: 'America/New_York' })
     expect(() => createMockClockService('2025-01-15T17:30:00')).toThrow()
   })
 })
@@ -43,20 +44,21 @@ describe('demand service consistency', () => {
     const day = await service.getHourlyDemand({ date, zoneId: null })
     const summary = await service.getSummary(range)
     const metrics = await service.getEvaluation(range)
-    expect(summary.totals.predictedPickups).toBe(day.hours.reduce((sum, row) => sum + row.predictedPickups, 0))
+    expect(summary.totals.predictedPickups).toBe(day.hours.reduce((sum, row) => sum + row.predictedPickups!, 0))
     expect(summary.totals.observedPickups).toBe(day.hours.reduce((sum, row) => sum + (row.observation.pickups ?? 0), 0))
     expect(summary.evaluation).toEqual(metrics.evaluation)
     expect(metrics.evaluation.sampleCount).toBe(69 * 24)
-    const error = day.zoneHours.reduce((sum, row) => sum + Math.abs(row.predictedPickups - row.observation.pickups!), 0)
+    const error = day.zoneHours.reduce((sum, row) => sum + Math.abs(row.predictedPickups! - row.observation.pickups!), 0)
     expect(metrics.evaluation.mae).toBe(error / (69 * 24))
   })
 
   it('excludes partial live hours from metrics but retains their observed-so-far counts', async () => {
     const range = { startDate: '2025-01-15', endDate: '2025-01-15' }
-    const result = await service.getSummary(range)
+    const liveService = createMockDemandService(zones, createMockClockService('2025-01-15T12:30:00-05:00'))
+    const result = await liveService.getSummary(range)
     expect(result.zoneCount).toBe(69)
-    expect(result.totals).toMatchObject({ completedZoneHours: 69 * 17, partialZoneHours: 69, unavailableZoneHours: 69 * 6 })
-    expect(result.evaluation.sampleCount).toBe(69 * 17)
+    expect(result.totals).toMatchObject({ completedZoneHours: 69 * 12, partialZoneHours: 69, unavailableZoneHours: 69 * 11 })
+    expect(result.evaluation.sampleCount).toBe(69 * 12)
     expect(result.totals.observedPickups!).toBeGreaterThan(result.totals.completedObservedPickups!)
   })
 
@@ -123,7 +125,7 @@ describe('cancellation and composition', () => {
 
   it('exposes configured adapters through one composition point', async () => {
     vi.stubEnv('VITE_DEMO_NOW', '2025-01-14T12:00:00-05:00')
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(geometry)))
+    vi.stubGlobal('fetch', vi.fn(createApiFetch(geometry)))
     const configured = await import('../services/index')
     expect(await configured.clockService.getCurrentTime()).toEqual({ asOf: '2025-01-14T17:00:00Z', timeZone: 'America/New_York' })
     const demand = await configured.demandService.getHourlyDemand({ date: '2025-01-14', zoneId: 43 })

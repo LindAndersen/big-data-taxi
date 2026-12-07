@@ -16,7 +16,7 @@ export function GeographicOverview({ summary }: { summary: DemandSummary }) {
   const busiest = summary.zones.filter((zone) => zone.completedZoneHours > 0).slice(0, 10)
   const names = new Map(zones.data?.features.map((zone) => [zone.properties.id, zone.properties.name]))
   return <Card className="overflow-hidden" aria-label="Geographic overview">
-    <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-5 py-4"><div><h2 className="text-sm font-semibold">Where demand is highest</h2><p className="mt-1 text-xs text-muted-foreground">Busiest zones by completed observed pickups · selecting a zone highlights the map only</p></div>{zones.data && <ZoneSelector zones={zones.data} selectedZoneId={selectedZoneId} onSelectZone={setSelectedZoneId} />}</div>
+    <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-5 py-4"><div><h2 className="text-sm font-semibold">Where demand is highest</h2><p className="mt-1 text-xs text-muted-foreground">{summary.zoneCount} of {zones.data?.features.length ?? 'all'} zones have data in this range · ranked by completed observed pickups</p></div>{zones.data && <ZoneSelector zones={zones.data} selectedZoneId={selectedZoneId} onSelectZone={setSelectedZoneId} />}</div>
     {zones.isPending ? <DataNotice pending message="Loading geographic coverage…" />
       : zones.isError ? <DataNotice message="Taxi zones could not be loaded." onRetry={() => void zones.refetch()} />
         : <div className="grid lg:grid-cols-[minmax(280px,0.9fr)_minmax(0,1.3fr)]">

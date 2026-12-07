@@ -44,14 +44,15 @@ export function formatExplorerDate(date: string): string {
 
 /** Unlike evaluation metrics, the selected-hour comparison can include an All Zones aggregate. */
 export function getCompletedDifference(hour: HourlyDemand, asOf: string): number | null {
-  return hour.observation.status === 'complete' && Date.parse(hour.interval.end) <= Date.parse(asOf)
+  return hour.predictedPickups !== null && hour.observation.status === 'complete' && Date.parse(hour.interval.end) <= Date.parse(asOf)
     ? hour.observation.pickups - hour.predictedPickups
     : null
 }
 
 /** Full-day forecasts may only be compared against complete coverage of that entire day. */
 export function getDailyDifference(totals: DemandTotals, expectedZoneHours: number): number | null {
-  return expectedZoneHours > 0 && totals.completedZoneHours === expectedZoneHours
+  return totals.predictedPickups !== null && totals.predictedZoneHours === expectedZoneHours
+    && expectedZoneHours > 0 && totals.completedZoneHours === expectedZoneHours
     && totals.partialZoneHours === 0 && totals.unavailableZoneHours === 0 && totals.observedPickups !== null
     ? totals.observedPickups - totals.predictedPickups
     : null

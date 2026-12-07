@@ -13,7 +13,7 @@ Demand Explorer, geographic coverage, and deterministic data services are implem
 - An accessible zone selector with unique IDs, including the three island zones.
 - A replaceable zone service adapter and TanStack Query loading/error/retry handling.
 - Strict TypeScript and tests for geography and the service boundary.
-- Deterministic zone-hour demand and separate shared Manhattan weather fixtures.
+- Stored zone-hour demand, predictions, and shared Manhattan weather retrieved through the API.
 - Typed clock, demand, weather, summary, and evaluation service contracts.
 - Correct New York daylight-saving intervals, partial observation handling, and
   aggregation/evaluation calculations tested independently of the views.
@@ -39,9 +39,11 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. Neither a backend nor a map token is required.
-All geometry and MapLibre worker code are served by Vite or the built application.
-The data services use a fixed January 15, 2025, 17:30 New York demo time. To change
+Open the local URL printed by Vite. Both pages require the local backend and seeded
+development database; see [backend usage](../backend/README.md). January 13–17 has
+data for three zones; unseeded dates/zones remain empty. There is no generated-data
+fallback. No map token is required; geometry and MapLibre workers are served locally.
+The data services use a fixed January 15, 2025, 12:00 New York demo time. To change
 it, copy `.env.example` to `.env.local`, edit `VITE_DEMO_NOW`, and restart Vite.
 There is no running replay or live-data infrastructure.
 
@@ -97,12 +99,17 @@ checks that IDs are unique and complete, then writes the local GeoJSON. It prese
 the official coordinates. See `public/data/README.md` for source URLs and the
 explanation of restoring island IDs 104/105 from the original TLC attributes.
 
-## Future service integration
+## Service integration
 
 `src/services/index.ts` exports the configured `zoneService`, `clockService`,
 `demandService`, and `weatherService`. Their Promise-based contracts accept
 optional abort signals and can be replaced with HTTP adapters at that composition
-point. `useExplorerData` connects these services to Demand Explorer without
+point. Demand uses `/api/demand` and `/api/predictions`; weather uses `/api/weather`.
+Vite proxies these requests to the local backend. The demand adapter selects the
+latest pre-target prediction available at the demo clock; existing calculations
+produce summaries and evaluation from matched completed observations. Weather
+supports the seed's clear-sky FM-15 reports.
+`useExplorerData` connects these services to Demand Explorer without
 importing mock generators into UI components. `useOverviewData` calls the existing
 range-summary service for all analytical views. Daily summary rows also include
 zone-hour evaluation metrics for the daily MAE chart.

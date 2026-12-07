@@ -18,7 +18,7 @@ const NIGHTLIFE_ZONES = new Set([4, 45, 79, 113, 114, 144, 148, 158, 211, 249])
 const BUSINESS_ZONES = new Set([87, 88, 100, 161, 162, 163, 164, 170, 186, 230, 261])
 
 /** Reveal latent actual counts only through asOf; a partial hour is never a full actual. */
-function observeHour(interval: HourlyInterval, fullActual: number, asOfMs: number, asOf: string): DemandObservation {
+function observeHour(interval: HourlyInterval, fullActual: number, asOfMs: number): DemandObservation {
   const start = Date.parse(interval.start)
   const end = Date.parse(interval.end)
   if (asOfMs < start) return { status: 'unavailable', pickups: null }
@@ -26,7 +26,6 @@ function observeHour(interval: HourlyInterval, fullActual: number, asOfMs: numbe
   return {
     status: 'partial',
     pickups: Math.floor(fullActual * (asOfMs - start) / (end - start)),
-    observedThrough: asOf,
   }
 }
 
@@ -35,7 +34,6 @@ export function generateDemand(zones: readonly TaxiZone[], date: string, asOf: s
   if (new Set(zones.map((zone) => zone.id)).size !== zones.length) throw new Error('Demand generation requires unique zone IDs.')
   const day = parseDate(date)
   const instant = Temporal.Instant.from(asOf)
-  const normalizedAsOf = instant.toString()
   const weekend = day.dayOfWeek >= 6
   const pattern = weekend ? WEEKEND_PATTERN : WEEKDAY_PATTERN
   const season = 1 + 0.08 * Math.cos(2 * Math.PI * day.dayOfYear / day.daysInYear)
@@ -55,7 +53,7 @@ export function generateDemand(zones: readonly TaxiZone[], date: string, asOf: s
         zoneId: zone.id,
         interval,
         predictedPickups,
-        observation: observeHour(interval, fullActual, instant.epochMilliseconds, normalizedAsOf),
+        observation: observeHour(interval, fullActual, instant.epochMilliseconds),
       }
     })
   })

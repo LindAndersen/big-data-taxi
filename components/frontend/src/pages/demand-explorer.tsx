@@ -71,7 +71,7 @@ function ExplorerContent({ clock }: { clock: ClockSnapshot }) {
                   : <DailyInformation totals={data.selectedDaily} expectedZoneHours={data.expectedZoneHours} date={selection.date} zoneName={zoneName} asOf={data.demand.data.asOf} weather={data.dailyWeather}
                     weatherStatus={data.weather.isPending ? 'pending' : data.weather.isError ? 'error' : data.dailyWeather ? 'ready' : 'empty'} onRetryWeather={() => void data.weather.refetch()} /> }
               </div>}
-        <p className="text-[10px] leading-relaxed text-muted-foreground">Deterministic mock data · All Zones covers {data.zones.data?.features.length ?? 'all'} Manhattan taxi zones.</p>
+        <p className="text-[10px] leading-relaxed text-muted-foreground">Database demo data via API · {data.demand.data ? new Set(data.demand.data.zoneHours.map((row) => row.zoneId)).size : '—'} of {data.zones.data?.features.length ?? 'all'} zones have data for this date. All Zones sums zones with data.</p>
       </div>
     </div>
   </div>

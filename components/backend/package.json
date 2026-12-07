@@ -1,0 +1,24 @@
+{
+  "name": "taxi-backend",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node --env-file=.env dist/src/server.js",
+    "test": "npm run build && node --test dist/src/validation.test.js",
+    "seed": "npm run build && node --env-file=.env dist/scripts/seed.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "typescript": "~6.0.3"
+  }
+}
