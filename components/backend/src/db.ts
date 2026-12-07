@@ -1,9 +1,10 @@
 import pg from 'pg'
 
 const connectionString = process.env.DATABASE_URL
-if (!connectionString) {
-  throw new Error('DATABASE_URL is required.')
+if (!connectionString && !process.env.PGHOST) {
+  throw new Error('DATABASE_URL or PGHOST is required.')
 }
 
-// Pool connections are opened when queried, not when this module is imported.
+// Without a URL, pg uses PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD.
+// Connections are opened when queried, not when this module is imported.
 export const pool = new pg.Pool({ connectionString })

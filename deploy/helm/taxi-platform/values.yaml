@@ -55,6 +55,17 @@ postgresql:
   storage: 2Gi
   database: taxi
 
+backend:
+  enabled: true
+  replicas: 1
+  image:
+    repository: mikkel1510/taxi-backend
+    tag: "v1"
+    pullPolicy: IfNotPresent
+  database: taxi_demo
+  service:
+    port: 3001
+
 frontend:
   enabled: true
   replicas: 1

@@ -4,8 +4,22 @@ import { getHourlyDemand } from './demand.js'
 import { getWeatherObservations } from './weather.js'
 import { getPredictions } from './predictions.js'
 import { validateRange, validateZoneId } from './validation.js'
+import { pool } from './db.js'
 
 const app = express()
+
+app.get('/healthz', (_req, res) => {
+  res.json({ status: 'ok' })
+})
+
+app.get('/readyz', async (_req, res) => {
+  try {
+    await pool.query('SELECT 1')
+    res.json({ status: 'ready' })
+  } catch {
+    res.status(503).json({ error: 'Database unavailable.' })
+  }
+})
 
 // Only parameter errors become 400 responses. Database failures are handled
 // separately by Express's error middleware below.
@@ -60,6 +74,7 @@ app.use((_error: unknown, _req: Request, res: Response, _next: NextFunction) => 
   res.status(500).json({ error: 'Internal server error.' })
 })
 
-app.listen(3001, '127.0.0.1', () => {
-  console.log('Taxi API listening at http://127.0.0.1:3001')
+const host = process.env.HOST ?? '127.0.0.1'
+app.listen(3001, host, () => {
+  console.log(`Taxi API listening at http://${host}:3001`)
 })
