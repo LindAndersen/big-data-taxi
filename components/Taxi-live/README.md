@@ -71,3 +71,23 @@ Hver linje indeholder én hændelse for en taxiafhentning. Hændelsens ID bestå
 ```json
 {"event_id":"2025-01/42","event_type":"taxi.pickup","tpep_pickup_datetime":"2025-01-01T00:00:12","VendorID":2,"PULocationID":161}
 ```
+## Sammenhængende afspilning fra januar 2025
+
+Jobbet `taxi-continuous` bruger den eksisterende servicekonto `taxi-replay`, platformens ConfigMap og en separat persistent volume til hastighed og fremskridt. Ved første start er hastigheden 1×. Jobbet gennemgår de sammenhængende månedsfiler, der findes i HDFS ved opstart. Et hul før en senere måned giver en fejl. Efter sidste måned afslutter jobbet.
+
+Byg og publicer imaget fra projektets rodmappe. Start derefter jobbet, når beskederne skal sendes til det konfigurerede taxiemne:
+
+```powershell
+docker build -f components/Taxi-live/continuous.Dockerfile -t emilslotsvang/taxi-continuous:0.1.0 components/Taxi-live
+docker push emilslotsvang/taxi-continuous:0.1.0
+kubectl -n bd-gr-02 apply -f components/Taxi-live/pod/continuous.yaml
+```
+
+Ændr hastigheden under kørslen. Podden læser ændringen inden for cirka ét sekund under afspilningen:
+
+```powershell
+kubectl -n bd-gr-02 exec job/taxi-continuous -- python /app/continuous.py --set-speed 60
+kubectl -n bd-gr-02 exec job/taxi-continuous -- python /app/continuous.py --set-speed 1
+```
+
+Efter Kafka har bekræftet en gruppe beskeder, gemmes seneste måned, afhentningstid og rækkenummer. Ved podgenstart fortsætter jobbet fra dette punkt. Et nedbrud mellem publicering og lagring kan gentage beskeder; forbrugere kan genkende dem på `event_id`. Behold PVC'en `taxi-continuous-state` ved genstart. Den gemmer også den senest valgte hastighed.
