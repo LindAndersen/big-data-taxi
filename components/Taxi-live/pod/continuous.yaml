@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: taxi-continuous-state
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: taxi-continuous
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: taxi-replay
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: producer
+          image: emilslotsvang/taxi-continuous:0.1.0
+          envFrom:
+            - configMapRef:
+                name: taxi-platform-pipeline-config
+          volumeMounts:
+            - name: state
+              mountPath: /state
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: taxi-continuous-state
