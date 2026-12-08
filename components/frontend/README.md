@@ -1,27 +1,29 @@
 # Frontend
+## Run locally
 
-Use Node 22.13+ within 22.x, or Node 24+. From the repository root:
+First follow the [backend instructions](../backend/README.md) to connect through
+the PostgreSQL port-forward, seed development data, and start the API.
+
+In another terminal, from the repository root:
 
 ```sh
 cd components/frontend
 npm ci
-cp .env.example .env.local
+cp -n .env.example .env.local # if you have set a custom timestamp
 npm run dev
 ```
 
-Start the [backend](../backend/README.md) with a configured PostgreSQL connection,
-then open the Vite URL at `/explorer` or `/overview`. Vite forwards relative
-`/api` requests to `127.0.0.1:3001`; database credentials stay in the backend.
+Open the Vite URL at `/explorer` or `/overview`. Vite forwards `/api` requests to
+the local backend on port 3001; only the backend connects to PostgreSQL.
 
-`VITE_DEMO_NOW` sets the fixed clock (default: January 15, 2025 at noon New York).
-Restart Vite after changing it. The seeded database has January 13–17 data for
-three zones; missing dates/zones remain unavailable, with no generated fallback.
+`VITE_DEMO_NOW` in `.env.local` sets the fixed clock. Its default matches the seed:
+January 15, 2025 at noon New York. Restart Vite after changing it.
+
+## Port-forward the deployed frontend
 
 ```sh
-npm run lint
-npm run build
+kubectl -n bd-gr-02 port-forward svc/taxi-platform-frontend 8080:80
 ```
 
-In Kubernetes, Nginx serves the built app and proxies `/api` to the backend
-Service. Environment files are excluded from images; the fixed clock uses its
-existing default. See [image and deployment commands](../../deploy/helm/taxi-platform/README.md).
+Open `http://localhost:8080/explorer` or `http://localhost:8080/overview`.
+This uses the deployed backend; local frontend and backend processes are not needed.

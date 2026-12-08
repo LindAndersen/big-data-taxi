@@ -5,8 +5,12 @@ import { getWeatherObservations } from './weather.js'
 import { getPredictions } from './predictions.js'
 import { validateRange, validateZoneId } from './validation.js'
 import { pool } from './db.js'
+import { listenForUpdates, stopEvents, subscribeToEvents } from './events.js'
 
 const app = express()
+
+app.get('/api/events', subscribeToEvents)
+void listenForUpdates()
 
 app.get('/healthz', (_req, res) => {
   res.json({ status: 'ok' })
@@ -75,6 +79,32 @@ app.use((_error: unknown, _req: Request, res: Response, _next: NextFunction) => 
 })
 
 const host = process.env.HOST ?? '127.0.0.1'
-app.listen(3001, host, () => {
+const server = app.listen(3001, host, () => {
   console.log(`Taxi API listening at http://${host}:3001`)
 })
+
+let shuttingDown = false
+function shutdown(): void {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log('Shutting down the Taxi API.')
+  const deadline = setTimeout(() => {
+    console.error('Taxi API shutdown exceeded 10 seconds; closing remaining connections.')
+    server.closeAllConnections()
+    process.exit(1)
+  }, 10_000)
+  deadline.unref()
+  const serverClosed = new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve())
+  })
+  void Promise.all([serverClosed, stopEvents()]).then(async () => {
+    await pool.end()
+    clearTimeout(deadline)
+  }).catch(() => {
+    console.error('Taxi API shutdown failed.')
+    process.exit(1)
+  })
+}
+
+process.on('SIGTERM', shutdown)
+process.on('SIGINT', shutdown)

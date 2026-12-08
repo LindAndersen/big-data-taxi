@@ -60,7 +60,7 @@ backend:
   replicas: 1
   image:
     repository: mikkel1510/taxi-backend
-    tag: "v1"
+    tag: "v2"
     pullPolicy: IfNotPresent
   database: taxi_demo
   service:
@@ -72,7 +72,7 @@ frontend:
 
   image: 
     repository: mikkel1510/taxi-frontend
-    tag: "v1"
+    tag: "v2"
     pullPolicy: IfNotPresent
 
   service:
