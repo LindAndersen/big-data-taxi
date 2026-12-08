@@ -38,7 +38,7 @@ export function useExplorerData(selection: ExplorerSelection, asOf: string, metr
   const mapMetric = useMemo(() => !dailySummary ? undefined : effectiveMetric === 'observed' ? observedMetric : getDailyMapMetric(dailySummary, 'predicted'), [dailySummary, effectiveMetric, observedMetric])
   const dailyWeather = useMemo(() => weather.data ? summarizeDailyWeather(weather.data.hours, selection.date) : undefined, [weather.data, selection.date])
   const selectedDaily = selection.zoneId === null ? dailySummary?.totals : dailySummary?.zones.find((zone) => zone.zoneId === selection.zoneId)
-  const expectedZoneHours = getDayIntervals(selection.date).length * (selection.zoneId === null ? zones.data?.features.length ?? dailySummary?.zoneCount ?? 0 : 1)
+  const expectedZoneHours = getDayIntervals(selection.date).length * (selection.zoneId === null ? dailySummary?.zoneCount ?? 0 : 1)
   return {
     zones, demand, weather, hours, mapMetric, observedAvailable, effectiveMetric, selectedDaily, dailyWeather, expectedZoneHours,
     selectedDemand: hours.find((hour) => hour.interval.start === selection.intervalStart),

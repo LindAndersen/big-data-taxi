@@ -7,12 +7,11 @@ import { getDatesInRange, TAXI_TIME_ZONE } from './time'
 
 interface HourGroup {
   interval: HourlyInterval
-  predicted: number
+  predicted: number | null
   observed: number
   count: number
   available: number
   completed: number
-  observedThrough: string
 }
 
 /** Aggregate only individual zone rows, grouping by instant rather than repeated wall-clock hours. */
@@ -22,18 +21,19 @@ export function aggregateHourlyDemand(records: Iterable<HourlyDemand>, zoneId: n
     if (record.zoneId === null || (zoneId !== null && record.zoneId !== zoneId)) continue
     let group = groups.get(record.interval.start)
     if (!group) {
-      group = { interval: record.interval, predicted: 0, observed: 0, count: 0, available: 0, completed: 0, observedThrough: '' }
+      group = { interval: record.interval, predicted: 0, observed: 0, count: 0, available: 0, completed: 0 }
       groups.set(record.interval.start, group)
     }
     group.count += 1
-    group.predicted += record.predictedPickups
+    // An All Zones forecast is only comparable when every contributing zone
+    // has a forecast. Keep incomplete chart aggregates unavailable.
+    group.predicted = group.predicted === null || record.predictedPickups === null
+      ? null : group.predicted + record.predictedPickups
     const observation = record.observation
     if (observation.status !== 'unavailable') {
       group.available += 1
       group.observed += observation.pickups
       if (observation.status === 'complete') group.completed += 1
-      const through = observation.status === 'partial' ? observation.observedThrough : record.interval.end
-      if (!group.observedThrough || Date.parse(through) > Date.parse(group.observedThrough)) group.observedThrough = through
     }
   }
   return [...groups.values()]
@@ -43,7 +43,7 @@ export function aggregateHourlyDemand(records: Iterable<HourlyDemand>, zoneId: n
       if (group.available > 0) {
         observation = group.completed === group.count
           ? { status: 'complete', pickups: group.observed }
-          : { status: 'partial', pickups: group.observed, observedThrough: group.observedThrough }
+          : { status: 'partial', pickups: group.observed }
       }
       return { zoneId, interval: group.interval, predictedPickups: group.predicted, observation }
     })
@@ -55,13 +55,13 @@ function emptyEvaluation(): EvaluationSums {
   return { sampleCount: 0, totalAbsoluteError: 0, totalActualPickups: 0, totalPredictedPickups: 0 }
 }
 
-/** Shared eligibility rule for metrics, completed totals, and busiest rankings. */
+/** Completed actuals remain eligible for totals/rankings without a prediction. */
 function isCompleted(record: HourlyDemand, asOfMs: number): boolean {
   return record.zoneId !== null && record.observation.status === 'complete' && Date.parse(record.interval.end) <= asOfMs
 }
 
 function addEvaluation(sums: EvaluationSums, record: HourlyDemand, asOfMs: number): void {
-  if (!isCompleted(record, asOfMs) || record.observation.status !== 'complete') return
+  if (!isCompleted(record, asOfMs) || record.observation.status !== 'complete' || record.predictedPickups === null) return
   sums.sampleCount += 1
   sums.totalAbsoluteError += Math.abs(record.observation.pickups - record.predictedPickups)
   sums.totalActualPickups += record.observation.pickups
@@ -88,7 +88,8 @@ export function calculateEvaluation(records: Iterable<HourlyDemand>, asOf: strin
 
 function emptyTotals(): DemandTotals {
   return {
-    predictedPickups: 0,
+    predictedPickups: null,
+    predictedZoneHours: 0,
     observedPickups: null,
     completedObservedPickups: null,
     completedZoneHours: 0,
@@ -97,16 +98,23 @@ function emptyTotals(): DemandTotals {
   }
 }
 
+/** Coverage is measured against the supplied individual zone-hour records. */
+export function hasCompletePredictions(totals: DemandTotals): boolean {
+  return totals.predictedPickups !== null && totals.predictedZoneHours
+    === totals.completedZoneHours + totals.partialZoneHours + totals.unavailableZoneHours
+}
+
 /** Include partial actual counts in observed totals, while keeping comparable completed totals separate. */
 function addTotals(totals: DemandTotals, record: HourlyDemand, asOfMs: number): void {
-  totals.predictedPickups += record.predictedPickups
+  if (record.predictedPickups !== null) {
+    totals.predictedPickups = (totals.predictedPickups ?? 0) + record.predictedPickups
+    totals.predictedZoneHours += 1
+  }
   if (isCompleted(record, asOfMs) && record.observation.status === 'complete') {
     totals.observedPickups = (totals.observedPickups ?? 0) + record.observation.pickups
     totals.completedObservedPickups = (totals.completedObservedPickups ?? 0) + record.observation.pickups
     totals.completedZoneHours += 1
-  } else if (record.observation.status === 'partial'
-    && Date.parse(record.interval.start) <= asOfMs
-    && Date.parse(record.observation.observedThrough) <= asOfMs) {
+  } else if (record.observation.status === 'partial' && Date.parse(record.interval.start) <= asOfMs) {
     totals.observedPickups = (totals.observedPickups ?? 0) + record.observation.pickups
     totals.partialZoneHours += 1
   } else {
@@ -114,7 +122,7 @@ function addTotals(totals: DemandTotals, record: HourlyDemand, asOfMs: number): 
   }
 }
 
-/** One pass over zone-hour records; forecasts cover the full range, actuals cover availability through asOf. */
+/** Sum available predictions and observations, tracking their coverage separately. */
 export function summarizeDemand(records: Iterable<HourlyDemand>, range: DateRange, asOf: string): DemandSummary {
   const dates = getDatesInRange(range)
   const instant = Temporal.Instant.from(asOf)

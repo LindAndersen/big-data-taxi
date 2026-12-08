@@ -18,10 +18,11 @@ helm upgrade --install taxi-platform deploy/helm/taxi-platform
 The existing `/processed/features` dataset already contains hourly pickup counts
 and weather features. ML training reads that Parquet snapshot directly.
 
-## Port Forward Frontend
-```
-kubectl -n bd-gr-02 port-forward svc/taxi-platform-frontend 8080:80
-```
+## Run the dashboard
+
+See the [frontend README](components/frontend/README.md) for local startup and
+port-forwarding the deployed frontend. See the [backend README](components/backend/README.md)
+for the local API and development-data seeding.
 
 # HDFS
 - To access/manage the hdfs cluster port forward on the namenode and access it via localhost

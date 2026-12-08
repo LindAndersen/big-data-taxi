@@ -42,8 +42,8 @@ const overview = await demandService.getSummary(getCompletedDateRange(7, clock.a
 
 ## Fixed demo time and observation availability
 
-The default snapshot is January 15, 2025, 17:30 New York time, represented as
-`2025-01-15T22:30:00Z`. There is no timer, advancing replay, or system-clock
+The default snapshot is January 15, 2025, 12:00 New York time, represented as
+`2025-01-15T17:00:00Z`. There is no timer, advancing replay, or system-clock
 dependency. To change the default, copy `.env.example` to `.env.local`, edit
 `VITE_DEMO_NOW` to an ISO timestamp **including an offset or Z**, and restart Vite.
 This Vite setting is baked into production builds. Invalid timestamps are rejected.
@@ -52,16 +52,16 @@ Each observation is a discriminated union:
 
 ```ts
 { status: 'complete', pickups: 80 }
-{ status: 'partial', pickups: 35, observedThrough: '2025-01-15T22:30:00Z' }
+{ status: 'partial', pickups: 35 }
 { status: 'unavailable', pickups: null }
 ```
 
-Intervals use `[start, end)`: an interval ending at the snapshot is complete; one
-starting at the snapshot has partial observations of zero. Future actuals are
-`null`, never fabricated zero. For a fixed zone-hour, the latent full-hour actual
-is deterministic. Partial counts are its floored elapsed-time proportion, so they
-increase monotonically toward the same full count. Forecasts do not change when
-the clock changes. A future query never exposes that latent full-hour actual.
+Intervals use `[start, end)`. API demand rows use `is_final` to distinguish
+partial from finalized counts; missing rows remain unavailable, never fabricated
+zero. The frontend displays the stored partial count directly and does not infer
+or reconstruct its within-hour progress. The simulation clock controls event
+publication upstream. Finalized-hour eligibility and prediction-issuance checks
+against the configured clock remain in place.
 
 An aggregate is complete only if every contributing row is complete. If some
 observations exist but coverage is incomplete, it remains partial. If no contributing
@@ -199,8 +199,7 @@ observation availability. An illustrative selected-zone response looks like:
     "predictedPickups": 100,
     "observation": {
       "status": "partial",
-      "pickups": 35,
-      "observedThrough": "2025-01-15T22:30:00Z"
+      "pickups": 35
     }
   }],
   "hours": []

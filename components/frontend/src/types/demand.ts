@@ -2,14 +2,15 @@ import type { ClockSnapshot, DateRange, HourlyInterval } from './time'
 
 export type DemandObservation =
   | { status: 'complete'; pickups: number }
-  | { status: 'partial'; pickups: number; observedThrough: string }
+  | { status: 'partial'; pickups: number }
   | { status: 'unavailable'; pickups: null }
 
 export interface HourlyDemand {
   /** null means the derived All Zones aggregate, never an individual observation. */
   zoneId: number | null
   interval: HourlyInterval
-  predictedPickups: number
+  /** null means no compatible prediction is available; zero is a valid forecast. */
+  predictedPickups: number | null
   observation: DemandObservation
 }
 
@@ -41,7 +42,9 @@ export interface ModelEvaluation {
 }
 
 export interface DemandTotals {
-  predictedPickups: number
+  /** Sum of available predictions; null when none are available. */
+  predictedPickups: number | null
+  predictedZoneHours: number
   /** Includes partial counts; null means no observations, whereas zero is observed zero. */
   observedPickups: number | null
   completedObservedPickups: number | null

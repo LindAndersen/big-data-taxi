@@ -3,6 +3,7 @@ import type { DailyWeatherSummary, HourlyWeather } from '../types/weather'
 import { getDateMode } from './explorer'
 import { getDayIntervals, TAXI_TIME_ZONE } from './time'
 import { DAILY_DEMAND_SCALE_MAXIMUM } from './map-demand'
+import { hasCompletePredictions } from './demand-calculations'
 
 export type MapDemandMetric = 'observed' | 'predicted'
 
@@ -20,7 +21,7 @@ export function getDailyMapMetric(summary: DemandSummary, metric: MapDemandMetri
     values,
     maximum: DAILY_DEMAND_SCALE_MAXIMUM,
     label: metric === 'predicted' ? 'Predicted daily pickups' : 'Observed daily pickups',
-    period: metric === 'predicted' ? 'Full day · 00:00–24:00 New York'
+    period: metric === 'predicted' ? `${hasCompletePredictions(summary.totals) ? 'Full day' : 'Available predictions'} · 00:00–24:00 New York`
       : mode === 'future' ? 'No observations available for this future date'
         : mode === 'current' ? `Observed so far · 00:00–${cutoff}`
           : 'Completed observations · 00:00–24:00 New York',
