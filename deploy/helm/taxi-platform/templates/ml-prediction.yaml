@@ -1,0 +1,46 @@
+{{- if and .Values.ml.enabled .Values.ml.prediction.enabled }}
+{{- $prediction := .Values.ml.prediction }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-ml-predict
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: ml-predict
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: ml-predict
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.ml.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: scorer
+          image: {{ required "ml.prediction.image must contain the forecast scorer" $prediction.image | quote }}
+          command: ["/opt/spark/bin/spark-submit"]
+          args:
+            - --master
+            - local[2]
+            - /opt/taxi-ml/score_forecast_hours.py
+            - --model-root
+            - {{ printf "%s%s" (include "taxi-platform.hdfsUri" .) .Values.ml.training.modelRoot | quote }}
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-pipeline-config
+            - secretRef:
+                name: {{ .Release.Name }}-postgresql
+          env:
+            - name: POSTGRES_DB
+              value: {{ $prediction.database | quote }}
+{{- end }}

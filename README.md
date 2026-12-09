@@ -47,9 +47,10 @@ for the image build command. Check the hook job with
 ## Deploy ML training with Helm
 Check the CronJob with `kubectl get cronjob taxi-platform-ml-train`.
 
-When you are ready to train periodically, repeat the upgrade with
-`--set ml.training.suspend=false`. Align `ml.training.schedule` with the
-upstream feature publishing schedule so training reads a completed snapshot.
-The trainer checks for 168 new hours by default before publishing a model.
+Training checks the configured HDFS feature snapshot hourly by default.
+Publish new completed features to `/processed/features` (or the configured
+feature path) for the trainer to pick them up. The trainer checks for 168 new
+hours by default before publishing a model trained on the full snapshot.
+Set `ml.training.suspend=true` to pause scheduled training.
 This CronJob covers training. Forecast scoring has its own input contract and
 submission command in [the ML README](components/spark-ml/README.md).

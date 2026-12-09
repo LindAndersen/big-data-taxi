@@ -123,6 +123,42 @@ in place. Cluster scheduling and forecast serving are separate from this job.
 
 ## Predict pickups from weather forecasts
 
+### Score PostgreSQL forecasts as they arrive
+
+`score_forecast_hours.py` checks PostgreSQL every five seconds when idle.
+It scores one ready target hour and forecast revision across all zones in
+`public.taxi_zones`, using the latest published model trained through the
+forecast's issue time or earlier. The worker keeps the model loaded between
+hours. It inserts all the estimates for a revision in one transaction into
+`public.demand_predictions`. A retry leaves existing estimates intact.
+A newer issue time creates a new revision for the same target hour.
+
+The forecast pipeline must expose a table or view named
+`public.ml_ready_weather_forecasts` in the same database. It must return
+one immutable, ready Central Park forecast per pair of timestamps, with
+these columns.
+
+| Columns | Contract |
+|---|---|
+| `valid_hour` | `timestamptz` at the start of the target UTC hour |
+| `issued_at` | `timestamptz` when the forecast was available in the prediction timeline |
+| `temperature`, `precipitation`, `humidity`, `wind_speed` | `double precision` in the units and intervals used to train the model |
+
+Expose only revisions that are ready to score. A row represents the whole
+hour and can have null weather values if the source reported them missing.
+The scorer uses the model's existing missing-weather handling. It skips
+revisions issued after the target hour starts or before the earliest
+available model's training cutoff. `hourly_demand.is_final` can be used
+separately to evaluate predictions when actuals are available.
+
+After the forecast relation is available, build and push the updated ML
+image using a new tag. Set `ml.prediction.enabled=true` and
+`ml.prediction.image` to that image when upgrading the chart.
+`ml.prediction.database` defaults to `taxi_demo`. The scorer uses the
+platform's PostgreSQL connection configuration and credentials.
+
+### Score a forecast snapshot from HDFS
+
 `predict_pickups.py` consumes hourly forecast Parquet from
 `/processed/weather_forecasts` by default. A forecast producer must publish
 these columns:

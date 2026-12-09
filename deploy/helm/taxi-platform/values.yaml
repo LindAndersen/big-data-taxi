@@ -35,13 +35,17 @@ ml:
   serviceAccountName: bd-gr-02-sa
   training:
     schedule: "0 * * * *"
-    suspend: true
+    suspend: false
     # Defaults to sparkSql.outputPath. Override to train from another snapshot.
     featuresPath: ""
     modelRoot: /models/pickup-regression
     pickupHourTimezone: America/New_York
     minNewHours: 168
     validationHours: 24
+  prediction:
+    enabled: false
+    image: ""
+    database: taxi_demo
 
 hdfs:
   image: apache/hadoop:3.4.1
