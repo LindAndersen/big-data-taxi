@@ -62,6 +62,7 @@ frontend:
   image: 
     repository: mikkel1510/taxi-frontend
     tag: "v1"
+    digest: ""
     pullPolicy: IfNotPresent
 
   service:

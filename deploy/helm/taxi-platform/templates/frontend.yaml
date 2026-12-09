@@ -1,4 +1,9 @@
 {{- if .Values.frontend.enabled }}
+{{- $image := .Values.frontend.image }}
+{{- $imageRef := printf "%s:%s" $image.repository $image.tag }}
+{{- if $image.digest }}
+{{- $imageRef = printf "%s@%s" $image.repository $image.digest }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,7 +20,7 @@ spec:
         spec:
             containers:
                 - name: frontend
-                  image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
+                  image: {{ $imageRef | quote }}
                   imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
                   ports:
                     - containerPort: 80

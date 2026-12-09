@@ -8,10 +8,48 @@ Se [uploadguiden](docs/hdfs-upload/README.md) for:
 - Nye data fra 2025 og frem i `/raw`.
 - Kontrol af uploads, genoptagelse og fejlfinding.
 
-## Deploy using helm
+## Redeploy from the current checkout
 
-```console
-helm upgrade --install taxi-platform deploy/helm/taxi-platform
+From the repository root, with Docker Buildx, Helm 3.14 or newer, kubectl,
+Python 3, and `shasum` available, run:
+
+```sh
+IMAGE_REPOSITORY_PREFIX=docker.io/YOUR_ACCOUNT ./deploy/redeploy.sh
+```
+
+Use a registry path you can push to and the cluster can pull from. Log in to
+that registry before running the script. It builds Linux amd64 images from your
+working tree, publishes them, and deploys their digests so cached tags cannot
+hide code changes. The default target is context `bd-gr-02-context` and namespace
+`bd-gr-02`. Override the context with `KUBE_CONTEXT` and the wait timeout with
+`HELM_TIMEOUT` if needed.
+
+The script upgrades the Helm release, preserving prior value overrides and
+applying the new application images. It then uses kubectl to apply the
+streaming deployment, daily weather schedule, and continuous taxi replay.
+Those three workloads are managed separately from the Helm release. A replay update replaces
+the immutable Job and reuses its existing progress PVC. Streaming resumes
+from its HDFS checkpoint. The first scripted redeploy can restart existing
+streaming and replay workloads to record their input checksums.
+
+The target namespace must already exist, with the `taxi-replay` service
+account and its permissions to exec into the HDFS NameNode. An enabled
+training schedule needs its configured Spark service account and RBAC
+(`bd-gr-02-sa` by default). Import the historical and replay data into HDFS
+before relying on feature preparation or replay. Completed feature snapshots
+are reused on redeploy. Set a new `sparkSql.outputPath` to build a fresh snapshot.
+
+The Helm and kubectl steps are separate operations. If a later step fails,
+earlier updates may already be live. The command can be run again after fixing
+the error. Keep deploys to the same namespace sequential.
+
+## Deploy using Helm
+
+For chart-only changes, run:
+
+```sh
+helm upgrade --install taxi-platform deploy/helm/taxi-platform \
+  --kube-context bd-gr-02-context --namespace bd-gr-02
 ```
 
 ## Deploy Spark SQL feature preparation

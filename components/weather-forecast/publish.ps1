@@ -6,27 +6,21 @@ $manifest = kubectl -n bd-gr-02 create configmap central-park-forecast-script "-
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $manifest | kubectl -n bd-gr-02 apply -f -
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$jobFile = Join-Path $PSScriptRoot 'job.yaml'
+$cronJobFile = Join-Path $PSScriptRoot 'cronjob.yaml'
 if ($Schedule) {
-    $jobJson = kubectl -n bd-gr-02 create --dry-run=client -f $jobFile -o json
-    if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    $template = $jobJson | ConvertFrom-Json
-    $cronJob = @{
-        apiVersion = 'batch/v1'
-        kind = 'CronJob'
-        metadata = @{name = 'central-park-forecast'}
-        spec = @{
-            schedule = '0 18 * * *'
-            timeZone = 'America/New_York'
-            concurrencyPolicy = 'Forbid'
-            startingDeadlineSeconds = 14400
-            jobTemplate = @{spec = $template.spec}
-        }
-    }
-    $cronJob | ConvertTo-Json -Depth 30 | kubectl -n bd-gr-02 apply -f -
+    kubectl -n bd-gr-02 apply -f $cronJobFile
     exit $LASTEXITCODE
 }
-$job = kubectl -n bd-gr-02 create -f $jobFile -o name
+$cronJobJson = kubectl -n bd-gr-02 create --dry-run=client -f $cronJobFile -o json
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$cronJob = $cronJobJson | ConvertFrom-Json
+$jobManifest = @{
+    apiVersion = 'batch/v1'
+    kind = 'Job'
+    metadata = @{generateName = 'weather-forecast-'}
+    spec = $cronJob.spec.jobTemplate.spec
+}
+$job = $jobManifest | ConvertTo-Json -Depth 30 | kubectl -n bd-gr-02 create -f - -o name
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Write-Host $job
 kubectl -n bd-gr-02 wait --for=condition=complete $job --timeout=5m

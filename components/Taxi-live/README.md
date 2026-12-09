@@ -80,7 +80,7 @@ Byg og publicer imaget fra projektets rodmappe. Start derefter jobbet, når besk
 ```powershell
 docker build -f components/Taxi-live/continuous.Dockerfile -t emilslotsvang/taxi-continuous:0.1.0 components/Taxi-live
 docker push emilslotsvang/taxi-continuous:0.1.0
-kubectl -n bd-gr-02 apply -f components/Taxi-live/pod/continuous.yaml
+kubectl -n bd-gr-02 apply -f components/Taxi-live/pod/continuous-state.yaml -f components/Taxi-live/pod/continuous.yaml
 ```
 
 Ændr hastigheden under kørslen. Podden læser ændringen inden for cirka ét sekund under afspilningen:
