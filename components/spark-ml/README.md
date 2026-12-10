@@ -168,8 +168,8 @@ available model's training cutoff. `hourly_demand.is_final` can be used
 separately to evaluate predictions when actuals are available.
 
 After the forecast relation is available, set `ml.prediction.enabled=true`
-when upgrading the chart. The chart default image is `frederiklindandersen/taxi-ml:0.2.0`; the
-simulation profile uses `0.2.2`, which scores in batches. Set `ml.prediction.image` when publishing a newer tag.
+when upgrading the chart. The chart's default scorer image is `frederiklindandersen/taxi-ml:0.2.1`; the
+simulation profile uses `0.2.4`, which scores in batches per issue time. Set `ml.prediction.image` when publishing a newer tag.
 `ml.prediction.database` defaults to `taxi_demo`. The scorer uses the
 platform's PostgreSQL connection configuration and credentials.
 
