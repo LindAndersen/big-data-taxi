@@ -12,7 +12,7 @@ ml:
   prediction:
     enabled: true
     source: postgres
-    image: frederiklindandersen/taxi-ml:0.2.1
+    image: frederiklindandersen/taxi-ml:0.2.2
     database: taxi_demo
 
 liveArchive:

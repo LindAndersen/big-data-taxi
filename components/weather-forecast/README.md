@@ -36,7 +36,8 @@ To build an archive from Open-Meteo's Previous Runs API, run:
 python3 download_archive.py --start 2025-01-01 --end 2026-09-30 > forecast_archive.jsonl
 ```
 
-This exports archived GFS forecasts at 24- and 48-hour lead times. The source
+This exports archived GFS forecasts at 1- to 7-day lead times, giving the
+scorer a 7-day prediction horizon that is revised once a day. The source
 provides a lead time for each value rather than the original publication
 timestamp, so the exporter uses the target time minus the advertised lead as
 the replay availability time and records that basis on each event. Upload the

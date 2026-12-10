@@ -126,10 +126,11 @@ in place. Cluster scheduling and forecast serving are separate from this job.
 ### Score PostgreSQL forecasts as they arrive
 
 `score_forecast_hours.py` checks PostgreSQL every five seconds when idle.
-It scores one ready target hour and forecast revision across all zones in
-`public.taxi_zones`, using the latest published model trained through the
-forecast's issue time or earlier. The worker keeps the model loaded between
-hours. It inserts all the estimates for a revision in one transaction into
+It takes the oldest issue time with unscored forecasts and scores all of its
+target hours at once (with 1- to 7-day leads, seven hours a day apart) across
+all zones in `public.taxi_zones`, using the latest published model trained
+through that issue time or earlier. The worker keeps the model loaded between
+batches. It inserts all the estimates for an issue time in one transaction into
 `public.demand_predictions`. A retry leaves existing estimates intact.
 A newer issue time creates a new revision for the same target hour.
 
@@ -152,8 +153,8 @@ available model's training cutoff. `hourly_demand.is_final` can be used
 separately to evaluate predictions when actuals are available.
 
 After the forecast relation is available, set `ml.prediction.enabled=true`
-when upgrading the chart. The scorer uses `frederiklindandersen/taxi-ml:0.2.0`
-by default. Set `ml.prediction.image` when publishing a newer tag.
+when upgrading the chart. The chart default image is `frederiklindandersen/taxi-ml:0.2.0`; the
+simulation profile uses `0.2.2`, which scores in batches. Set `ml.prediction.image` when publishing a newer tag.
 `ml.prediction.database` defaults to `taxi_demo`. The scorer uses the
 platform's PostgreSQL connection configuration and credentials.
 

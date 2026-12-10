@@ -7,19 +7,14 @@ from datetime import datetime, timedelta, timezone
 
 import psycopg
 from pyspark.ml import PipelineModel
-from pyspark.sql import SparkSession
+from pyspark.sql import SparkSession, functions as F
 
 from predict_pickups import forecast_features, published_models
 
 
-READY_FORECAST = """
-SELECT forecast.valid_hour, forecast.issued_at, forecast.temperature,
-       forecast.precipitation, forecast.humidity, forecast.wind_speed, clock.generation
+UNSCORED = """
 FROM public.ml_ready_weather_forecasts AS forecast
-CROSS JOIN public.simulation_clock AS clock
-WHERE forecast.issued_at >= %s
-  AND clock.singleton
-  AND forecast.issued_at <= LEAST(forecast.valid_hour, CURRENT_TIMESTAMP)
+WHERE forecast.issued_at <= LEAST(forecast.valid_hour, CURRENT_TIMESTAMP)
   AND EXISTS (
     SELECT 1 FROM public.taxi_zones AS zone
     WHERE NOT EXISTS (
@@ -29,8 +24,18 @@ WHERE forecast.issued_at >= %s
         AND prediction.prediction_as_of = forecast.issued_at
     )
   )
-ORDER BY forecast.issued_at, forecast.valid_hour
-LIMIT 1
+"""
+
+# The oldest issue time that still has unscored forecasts; all of them are scored together.
+NEXT_ISSUE = f"""
+SELECT min(forecast.issued_at) {UNSCORED} AND forecast.issued_at >= %s
+"""
+
+READY_FORECASTS = f"""
+SELECT forecast.valid_hour, forecast.issued_at, forecast.temperature,
+       forecast.precipitation, forecast.humidity, forecast.wind_speed
+{UNSCORED} AND forecast.issued_at = %s
+ORDER BY forecast.valid_hour
 """
 
 INSERT_PREDICTION = """
@@ -56,12 +61,17 @@ def score_hours(spark, connection, model_root, poll_seconds):
             continue
 
         oldest_cutoff = datetime.fromtimestamp(versions[0][0], timezone.utc)
-        forecast = connection.execute(READY_FORECAST, (oldest_cutoff,)).fetchone()
-        if forecast is None:
+        generation = connection.execute(
+            "SELECT generation FROM public.simulation_clock WHERE singleton"
+        ).fetchone()[0]
+        issued_at = connection.execute(NEXT_ISSUE, (oldest_cutoff,)).fetchone()[0]
+        if issued_at is None:
             time.sleep(poll_seconds)
             continue
+        forecasts = connection.execute(READY_FORECASTS, (issued_at,)).fetchall()
+        if not forecasts:
+            continue
 
-        valid_hour, issued_at, *weather, generation = forecast
         cutoff, path = next(
             (cutoff, path) for cutoff, path in reversed(versions)
             if cutoff <= issued_at.timestamp()
@@ -73,11 +83,16 @@ def score_hours(spark, connection, model_root, poll_seconds):
         zones = [row[0] for row in connection.execute(
             "SELECT zone_id FROM public.taxi_zones ORDER BY zone_id"
         )]
+        # One issue time covers target hours a day apart (one per lead), so build the
+        # span and keep only the hours that have this forecast.
+        valid_hours = [row[0] for row in forecasts]
         features = forecast_features(
-            spark, spark.createDataFrame([(valid_hour, issued_at, *weather)], FORECAST_SCHEMA), zones,
-            valid_hour, valid_hour + timedelta(hours=1), issued_at, "America/New_York",
-        )
-        predictions = model.transform(features).select("zone_id", "prediction").collect()
+            spark, spark.createDataFrame(forecasts, FORECAST_SCHEMA), zones,
+            min(valid_hours), max(valid_hours) + timedelta(hours=1), issued_at, "America/New_York",
+        ).where(F.col("forecast_issued_at").isNotNull())
+        predictions = model.transform(features).select(
+            F.col("pickup_hour").cast("long").alias("hour_epoch"), "zone_id", "prediction"
+        ).collect()
         with connection.transaction(), connection.cursor() as cursor:
             current = cursor.execute(
                 "SELECT generation FROM public.simulation_clock WHERE singleton FOR SHARE"
@@ -85,11 +100,13 @@ def score_hours(spark, connection, model_root, poll_seconds):
             if current != (generation,):
                 continue
             cursor.executemany(INSERT_PREDICTION, [
-                (valid_hour, row.zone_id, issued_at, f"through-{cutoff}", row.prediction)
+                (datetime.fromtimestamp(row.hour_epoch, timezone.utc), row.zone_id, issued_at,
+                 f"through-{cutoff}", row.prediction)
                 for row in predictions
             ])
-        print(f"Scored {valid_hour.isoformat()} issued at {issued_at.isoformat()} "
-              f"with through-{cutoff} for {len(predictions)} zones", flush=True)
+        print(f"Scored {len(valid_hours)} hours ({min(valid_hours).isoformat()} to "
+              f"{max(valid_hours).isoformat()}) issued at {issued_at.isoformat()} "
+              f"with through-{cutoff} for {len(zones)} zones", flush=True)
 
 
 def main():

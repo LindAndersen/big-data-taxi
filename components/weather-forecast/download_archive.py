@@ -8,7 +8,7 @@ from urllib.request import urlopen
 
 from forecast import FIELDS, NYC
 
-LEAD_DAYS = (1, 2)
+LEAD_DAYS = tuple(range(1, 8))  # 1- to 7-day-ahead forecasts: a 7-day prediction horizon
 
 
 def load_month(start, end):
