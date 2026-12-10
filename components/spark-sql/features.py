@@ -86,10 +86,35 @@ def build_feature_table(zones, spine, counts, weather):
     )
 
 
-# --- PostgreSQL ----------------------------------------------------------------------------
+# --- PostgreSQL ---------------------------------------------------------------------------
+# Tables are defined by database/schema.sql (database taxi_demo). Timestamps there are
+# timestamptz (real instants, stored in UTC). Our data is New York clock time, so it is
+# converted with the zone name - never a fixed offset like -05, which is wrong in summer
+# (New York is UTC-4 during daylight saving time).
+#
 # Same environment variables as the streaming job. In the cluster they come from the
-# taxi-platform-pipeline-config ConfigMap and the taxi-platform-postgresql Secret.
+# taxi-platform-pipeline-config ConfigMap and the taxi-platform-postgresql Secret; the job
+# yaml sets POSTGRES_DB=taxi_demo, where the schema lives.
 # Needs the driver on the classpath: --packages org.postgresql:postgresql:42.7.4
+
+NEW_YORK = "America/New_York"
+
+
+def ny_clock_to_instant(col):
+    """New York clock time -> the real instant (for writing timestamptz columns).
+    With spark.sql.session.timeZone = UTC, JDBC then sends the correct UTC time."""
+    return F.to_utc_timestamp(col, NEW_YORK)
+
+
+def sql_ny_clock(col):
+    """SQL: timestamptz column -> New York clock time (timestamp without time zone)."""
+    return f"({col} AT TIME ZONE '{NEW_YORK}')"
+
+
+def sql_ny_instant(clock_time):
+    """SQL: a New York clock-time literal -> the real instant, to compare with timestamptz."""
+    return f"(TIMESTAMP '{clock_time}' AT TIME ZONE '{NEW_YORK}')"
+
 
 def postgres_connection():
     """(jdbc_url, properties) from the POSTGRES_* environment variables."""
@@ -100,7 +125,7 @@ def postgres_connection():
     url = "jdbc:postgresql://{}:{}/{}".format(
         os.environ["POSTGRES_HOST"],
         os.environ.get("POSTGRES_PORT", "5432"),
-        os.environ.get("POSTGRES_DB", "taxi"),
+        os.environ.get("POSTGRES_DB", "taxi_demo"),
     )
     props = {
         "user": os.environ["POSTGRES_USER"],
@@ -110,21 +135,31 @@ def postgres_connection():
     return url, props
 
 
-def write_postgres(df, table, url, props, mode="overwrite"):
-    """Write a DataFrame to a Postgres table.
+def postgres_execute(spark, url, props, sql):
+    """Run one SQL statement (e.g. DELETE) in Postgres; returns the affected row count."""
+    jvm = spark.sparkContext._jvm
+    jvm.java.lang.Class.forName(props["driver"])
+    conn = jvm.java.sql.DriverManager.getConnection(url, props["user"], props["password"])
+    try:
+        return conn.createStatement().executeUpdate(sql)
+    finally:
+        conn.close()
 
-    overwrite + truncate keeps an existing table (and its indexes) and only
-    replaces the rows, so the job can be re-run without duplicates.
+
+def append_postgres(df, table, url, props):
+    """Append rows to an existing schema.sql table.
+
+    Never overwrite or truncate: the tables are shared with the live system (stream,
+    backend, ML). Callers delete their own old rows first to make re-runs safe.
     A few partitions = a few parallel connections, which Postgres handles fine."""
     (
         df.repartition(4)
-        .write.option("truncate", "true")
-        .option("batchsize", 10000)
-        .jdbc(url, table, mode=mode, properties=props)
+        .write.option("batchsize", 10000)
+        .jdbc(url, table, mode="append", properties=props)
     )
 
 
-def postgres_row_count(spark, table, url, props):
+def postgres_row_count(spark, table, url, props, where="TRUE"):
     """Row count read back from Postgres, for the sanity checks."""
-    query = f"(SELECT count(*) AS n FROM {table}) AS t"
+    query = f"(SELECT count(*) AS n FROM {table} WHERE {where}) AS t"
     return spark.read.jdbc(url, query, properties=props).first()["n"]

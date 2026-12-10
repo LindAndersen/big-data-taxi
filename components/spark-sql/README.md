@@ -31,18 +31,22 @@ One row per Manhattan zone per hour. Hours with no trips are included with `trip
 
 ### PostgreSQL (with `--postgres`)
 
-Same format as the streaming job's tables (`live-streaming/stream_to_postgres.py`), so history
-and live data line up. Both tables are replaced on every run (truncate + insert).
+Appends to the tables defined in `database/schema.sql` (database `taxi_demo`):
 
-| Table | Columns | Matches |
-|---|---|---|
-| `historical_taxi` | `zone_id` int, `pickup_hour` timestamp_ntz, `trip_count` long. Only zone-hours with trips. | `live_taxi` |
-| `weather_observations` | `observation_hour` timestamp_ntz, `temperature_c`, `humidity_pct`, `wind_speed_kmh`, `precipitation_mm` | units/names of `weather_forecasts` |
+| Table | What this job writes |
+|---|---|
+| `hourly_demand` | `pickup_hour` (timestamptz), `zone_id`, `trip_count`, `is_final = TRUE`. Only zone-hours with trips. |
+| `weather_observations` | One row per NOAA `FM-15` report: `observed_at` (timestamptz), `report_type`, `temperature_c`, `precipitation_mm`, `relative_humidity_pct`, `wind_speed_mps`, `present_weather`, `sky_conditions` |
 
-Connection settings come from the same environment variables as the streaming job:
-`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB` (pipeline ConfigMap) and
-`POSTGRES_USER`, `POSTGRES_PASSWORD` (Secret `taxi-platform-postgresql`).
-Table names can be changed with `--pg-taxi-table` / `--pg-weather-table`.
+- **Times:** our data is New York clock time; it is converted to real instants with the zone
+  name `America/New_York`, so daylight saving is handled (UTC-5 in winter, UTC-4 in summer).
+  Never use a fixed `-05` offset.
+- **Shared tables:** the job never truncates. It deletes its own rows for the loaded years,
+  then appends, so re-runs don't duplicate. `--postgres` refuses `--end-year` 2025 or later,
+  so the live data is never touched.
+- Connection settings: `POSTGRES_HOST`, `POSTGRES_PORT` (pipeline ConfigMap),
+  `POSTGRES_USER`, `POSTGRES_PASSWORD` (Secret `taxi-platform-postgresql`) and
+  `POSTGRES_DB=taxi_demo` (set in the job yaml, because the ConfigMap says `taxi`).
 
 Notes
 - Default range is 2017-2024. Zone IDs (`PULocationID`) do not exist in the 2009 to mid-2016 files, which only have pickup coordinates.
@@ -97,7 +101,7 @@ kubectl -n bd-gr-02 delete job build-features     # before re-running
 ```
 
 `build-features-job.yaml` is set up for 2017–2024 and writes `/processed/features` plus the
-Postgres tables `historical_taxi` and `weather_observations`.
+Postgres tables `hourly_demand` and `weather_observations` (database `taxi_demo`).
 Change the year range and output path for a smaller run. The job runs Spark in
 local mode inside one pod. The standalone job overwrites its output path.
 
@@ -107,18 +111,20 @@ local mode inside one pod. The standalone job overwrites its output path.
 `/processed/features`, so the MLlib job retrains on history + new data. Run it shortly before
 each training run (`prepare-training-cronjob.yaml`, starts suspended).
 
-**In:** Postgres `live_taxi` (streaming job) and `weather_forecasts`, read over JDBC with a
-query so Postgres only returns the new hours.
+**In:** Postgres `hourly_demand` (final hours only) and `ml_ready_weather_forecasts` (the
+forecasts the ML scorer predicts from, already in the training units), read over JDBC with a
+query so Postgres only returns the new hours. Times are converted from timestamptz to New York
+clock time in the query.
 **Out:** appended to `/processed/features`, same schema and same feature logic (`features.py`).
 
 - **Which hours:** from the hour after the newest one already in `/processed/features` (or
-  `--start`, default 2025-01-01, on the first run) up to, but not including, the newest hour in
-  `live_taxi`. The newest hour is left for the next run in case the stream is still writing it.
+  `--start`, default 2025-01-01, on the first run) up to, but not including, the newest final
+  hour in `hourly_demand`. The newest hour is left for the next run in case the stream is still writing it.
   A second run with nothing new does nothing.
-- **Weather = forecasts:** for each hour, the newest forecast fetched *before* the hour started,
-  so no future information leaks into training. (The 2017–2024 data uses observed weather; this
+- **Weather = forecasts:** for each hour, the newest forecast issued no later than the start of
+  the hour (the same rule as the ML scorer), so no future information leaks into training. (The 2017–2024 data uses observed weather; this
   mismatch is a known limitation.)
-- Manhattan is filtered again here, and a zone-hour written twice by the stream counts once.
+- Manhattan is filtered again here.
 - Hours with no forecast before them are dropped with a warning.
 - `--dry-run` shows the new rows without writing them.
 

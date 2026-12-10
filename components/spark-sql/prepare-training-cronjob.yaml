@@ -43,6 +43,10 @@ spec:
               env:
                 - name: HOME
                   value: /tmp
+                # schema.sql lives in taxi_demo (the shared ConfigMap says POSTGRES_DB=taxi);
+                # env overrides envFrom
+                - name: POSTGRES_DB
+                  value: taxi_demo
               envFrom:
                 - configMapRef:
                     name: taxi-platform-pipeline-config

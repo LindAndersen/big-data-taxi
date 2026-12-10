@@ -8,10 +8,10 @@
 # HDFS_PROCESSED_PATH, POSTGRES_HOST, ...); the Postgres login from its Secret, like the
 # streaming job. The Postgres JDBC driver is fetched with --packages.
 #
-# This is the FULL RUN: 2017-2024, written to /processed/features and to the Postgres
-# tables historical_taxi and weather_observations (replaced on every run).
-# For a quick test change --start-year/--end-year to 2023, --out to .../features_test and
-# add --pg-taxi-table=historical_taxi_test --pg-weather-table=weather_observations_test.
+# This is the FULL RUN: 2017-2024, written to /processed/features and appended to the
+# schema.sql tables hourly_demand and weather_observations (database taxi_demo). Re-runs
+# first delete this job's own rows for 2017-2024; live data from 2025 on is never touched.
+# For a quick test change --start-year/--end-year to 2023 and --out to .../features_test.
 #
 #   kubectl -n bd-gr-02 create configmap build-features-script \
 #       --from-file=build_features.py=build_features.py --from-file=features.py=features.py \
@@ -42,6 +42,10 @@ spec:
           env:
             - name: HOME
               value: /tmp
+            # schema.sql lives in taxi_demo (the shared ConfigMap says POSTGRES_DB=taxi);
+            # env overrides envFrom
+            - name: POSTGRES_DB
+              value: taxi_demo
           envFrom:
             - configMapRef:
                 name: taxi-platform-pipeline-config

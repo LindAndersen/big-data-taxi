@@ -5,20 +5,26 @@ Run it before each retraining. Every run picks up the hours that have finished s
 last run and appends them to the same feature table build_features.py created, so the
 MLlib job trains on history + everything observed since.
 
-Reads   Postgres live_taxi          zone_id, pickup_hour, trip_count   (streaming job)
-        Postgres weather_forecasts  forecast_hour, fetched_at_utc, temperature_c, ...
+Reads   Postgres hourly_demand               final counts (is_final), from database/schema.sql
+        Postgres ml_ready_weather_forecasts  the forecasts the ML scorer predicts from
+                                             (valid_hour, issued_at, temperature, ...,
+                                             already in the training units - see the
+                                             spark-ml README)
         <zones> taxi_zone_lookup.csv
         <out>   the existing feature table, to find the last hour already processed
 Appends <out>/year=YYYY/*.parquet   one row per Manhattan zone per hour (same schema)
 
-Weather: the 2025+ training data uses forecasts, since that is the only weather the live
-side has. For each hour we take the newest forecast that was fetched *before* the hour
-started - the most accurate forecast that could actually have been known then, so no
-information from the future leaks into training.
+Weather: the 2025+ training data uses forecasts - the same table the ML scorer uses
+for predictions, so the model is retrained on exactly the kind of input it predicts
+from. For each hour we take the newest forecast issued no later than the start of the
+hour (the scorer's rule too), so no information from the future leaks into training.
+
+Times: Postgres stores real instants (timestamptz). They are converted to New York
+clock time in the SQL queries, which is what the feature table uses.
 
 Which hours: from the hour after the newest one already in <out> (or --start on the
-first run) up to, but not including, the newest hour in live_taxi. The newest hour is
-left for the next run in case the stream is still writing it.
+first run) up to, but not including, the newest final hour in hourly_demand. The newest
+hour is left for the next run in case the stream is still writing it.
 
 Cluster (POSTGRES_* from the ConfigMap and Secret):
     python prepare_training_observations.py \
@@ -32,11 +38,12 @@ from pyspark.errors import AnalysisException
 from pyspark.sql import SparkSession, functions as F
 
 from features import (
-    WEATHER_COLS,
     build_feature_table,
     hourly_spine,
     load_manhattan_zones,
     postgres_connection,
+    sql_ny_clock,
+    sql_ny_instant,
 )
 
 TS = "%Y-%m-%d %H:%M:%S"
@@ -53,10 +60,10 @@ def parse_args():
                    help="first hour to process when <out> has nothing from this point on yet")
     p.add_argument("--until", default=None,
                    help="optional exclusive upper bound, e.g. '2025-02-01 00:00:00'")
-    p.add_argument("--pg-taxi-table", default="live_taxi")
-    p.add_argument("--pg-weather-table", default="weather_forecasts")
+    p.add_argument("--pg-taxi-table", default="hourly_demand")
+    p.add_argument("--pg-weather-table", default="ml_ready_weather_forecasts")
     p.add_argument("--any-forecast", action="store_true",
-                   help="use the newest forecast per hour even if it was fetched after the hour "
+                   help="use the newest forecast per hour even if it was issued after the hour "
                         "started (only for testing; leaks future information)")
     p.add_argument("--dry-run", action="store_true",
                    help="build and show the new rows, but do not write them")
@@ -85,8 +92,8 @@ def last_processed_hour(spark, out, start):
 
 
 def newest_live_hour(spark, url, props, table):
-    """Newest pickup_hour the stream has written, or None."""
-    query = f"(SELECT max(pickup_hour) AS h FROM {table}) AS t"
+    """Newest final pickup_hour the stream has written (New York clock time), or None."""
+    query = f"(SELECT max({sql_ny_clock('pickup_hour')}) AS h FROM {table} WHERE is_final) AS t"
     return read_jdbc(spark, url, props, query).first()["h"]
 
 
@@ -105,54 +112,55 @@ def read_jdbc(spark, url, props, query):
 
 
 def counts_query(table, start, end):
-    """Trips per zone per hour in [start, end). Postgres does the filtering."""
+    """Final trips per zone per hour in [start, end) (New York clock time).
+    Postgres does the filtering and returns pickup_hour as New York clock time."""
     return f"""(
-        SELECT zone_id, pickup_hour, trip_count
+        SELECT zone_id, {sql_ny_clock('pickup_hour')} AS pickup_hour, trip_count
         FROM {table}
-        WHERE pickup_hour >= TIMESTAMP '{start}' AND pickup_hour < TIMESTAMP '{end}'
+        WHERE is_final
+          AND pickup_hour >= {sql_ny_instant(start)} AND pickup_hour < {sql_ny_instant(end)}
     ) AS t"""
 
 
 def forecasts_query(table, start, end, any_forecast=False):
-    """One forecast per hour in [start, end): the newest one fetched before the hour began.
-
-    forecast_hour is New York clock time, fetched_at_utc is UTC, so both are turned into
-    real instants (timestamptz) before comparing them."""
-    issued_before = "" if any_forecast else (
-        "AND (fetched_at_utc AT TIME ZONE 'UTC') "
-        "<= (forecast_hour AT TIME ZONE 'America/New_York')"
-    )
+    """One forecast per hour in [start, end): the newest one issued no later than the
+    start of the hour. valid_hour and issued_at are both timestamptz, so they compare
+    directly; valid_hour is returned as New York clock time."""
+    issued_before = "" if any_forecast else "AND issued_at <= valid_hour"
     return f"""(
-        SELECT DISTINCT ON (forecast_hour)
-               forecast_hour, temperature_c, precipitation_mm, humidity_pct, wind_speed_kmh
+        SELECT DISTINCT ON (valid_hour)
+               {sql_ny_clock('valid_hour')} AS forecast_hour,
+               temperature, precipitation, humidity, wind_speed
         FROM {table}
-        WHERE forecast_hour >= TIMESTAMP '{start}' AND forecast_hour < TIMESTAMP '{end}'
+        WHERE valid_hour >= {sql_ny_instant(start)} AND valid_hour < {sql_ny_instant(end)}
           {issued_before}
-        ORDER BY forecast_hour, fetched_at_utc DESC
+        ORDER BY valid_hour, issued_at DESC
     ) AS t"""
 
 
 # --- Turning Postgres rows into the shapes features.py expects --------------------------
 
 def counts_from_live(live, manhattan):
-    """live_taxi rows -> zone_id, hour, trip_count (Manhattan only, one row per zone-hour).
-    Manhattan is filtered here too, so this job is correct even if the stream is not.
-    max() guards against a zone-hour written twice (e.g. after a stream restart)."""
+    """hourly_demand rows -> zone_id, hour, trip_count (Manhattan only, one row per
+    zone-hour). The table's primary key already allows one row per zone-hour; when clocks
+    fall back, two real hours share one New York clock hour and are added together, like
+    in the historical data."""
     return (
         live.join(F.broadcast(manhattan), "zone_id")
         .groupBy("zone_id", F.col("pickup_hour").cast("timestamp").alias("hour"))
-        .agg(F.max("trip_count").cast("long").alias("trip_count"))
+        .agg(F.sum("trip_count").cast("long").alias("trip_count"))
     )
 
 
 def weather_from_forecasts(forecasts):
-    """weather_forecasts rows -> hour + WEATHER_COLS (same units as the training data)."""
-    return forecasts.select(
-        F.col("forecast_hour").cast("timestamp").alias("hour"),
-        F.col("temperature_c").alias("temperature"),
-        F.col("precipitation_mm").alias("precipitation"),
-        F.col("humidity_pct").alias("humidity"),
-        F.col("wind_speed_kmh").alias("wind_speed"),
+    """Forecast rows -> hour + WEATHER_COLS. ml_ready_weather_forecasts is already in the
+    training units with the training column names. When clocks fall back, two forecast
+    hours share one New York clock hour and are averaged."""
+    return forecasts.groupBy(F.col("forecast_hour").cast("timestamp").alias("hour")).agg(
+        F.avg("temperature").alias("temperature"),
+        F.avg("precipitation").alias("precipitation"),
+        F.avg("humidity").alias("humidity"),
+        F.avg("wind_speed").alias("wind_speed"),
     )
 
 
@@ -186,7 +194,7 @@ def main():
     start = (last + timedelta(hours=1)).strftime(TS) if last else args.start
     newest = newest_live_hour(spark, url, props, args.pg_taxi_table)
     if newest is None:
-        print(f"{args.pg_taxi_table} is empty - nothing to do")
+        print(f"{args.pg_taxi_table} has no final hours yet - nothing to do")
         return spark.stop()
     end = newest.strftime(TS)  # exclusive: the newest hour waits for the next run
     if args.until and args.until < end:
