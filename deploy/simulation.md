@@ -52,6 +52,29 @@ The optional PostgreSQL-to-HDFS feature-preparation job uses the same path and
 starts suspended. Verify coverage before enabling it, since it can fill missing
 pickup rows with zero across the requested time range.
 
+### Backfill model for the first simulated week
+
+Regular models are trained through 2025-01-01, so they cannot score the archived
+forecasts issued during the week before (up to 7 days ahead of January 1). Train
+one extra model only on hours before the earliest archived issue time, so those
+forecasts are scored without lookahead. Run it once; it stays in the model root.
+
+```bash
+"${kube[@]}" get cronjob taxi-platform-ml-train -o json | python3 -c '
+import json, sys
+spec = json.load(sys.stdin)["spec"]["jobTemplate"]["spec"]
+c = spec["template"]["spec"]["containers"][0]
+old, new = c["image"], "frederiklindandersen/taxi-ml:0.2.3"
+c["image"] = new
+c["args"] = [a.replace(old, new) for a in c["args"]] + ["--through", "2024-12-25T00:00:00-05:00"]
+print(json.dumps({"apiVersion": "batch/v1", "kind": "Job",
+                  "metadata": {"name": "taxi-ml-train-backfill-20241225"}, "spec": spec}))
+' | "${kube[@]}" apply -f -
+```
+
+It publishes `through-1735102800` next to the regular models. The scorer picks it
+up automatically and uses it only for forecasts issued before the next cutoff.
+
 ## Start the producers
 
 For archive-only replay, pause the real-calendar forecast CronJob if it exists.

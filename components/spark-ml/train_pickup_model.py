@@ -1,6 +1,7 @@
 import argparse
 import json
 import re
+from datetime import datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -95,13 +96,17 @@ def train(spark, args):
             "pickup_hour",
             F.to_utc_timestamp(F.col("pickup_hour").cast("timestamp_ltz"), args.pickup_hour_timezone),
         )
+    if args.through is not None:
+        # A backfill model trained only on hours before a fixed cutoff, so forecasts
+        # issued before the regular models' cutoffs can be scored without lookahead.
+        features = features.where(F.col("pickup_hour").cast("long") < args.through)
     features.persist()
     try:
         hours = features.select("pickup_hour").distinct()
         new_hours = hours
-        if cutoffs:
+        if cutoffs and args.through is None:
             new_hours = hours.where(F.col("pickup_hour").cast("long") >= max(cutoffs))
-        if new_hours.limit(args.min_new_hours).count() < args.min_new_hours:
+        if args.through is None and new_hours.limit(args.min_new_hours).count() < args.min_new_hours:
             print("Waiting for more completed hours.")
             return
 
@@ -134,6 +139,13 @@ def train(spark, args):
         features.unpersist()
 
 
+def through_epoch(value):
+    instant = datetime.fromisoformat(value)
+    if instant.utcoffset() is None:
+        raise argparse.ArgumentTypeError("--through needs a UTC offset, e.g. 2024-12-25T00:00:00-05:00")
+    return int(instant.timestamp())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--features", default="/processed/features")
@@ -141,6 +153,8 @@ def main():
     parser.add_argument("--model-root", default="/models/pickup-regression")
     parser.add_argument("--min-new-hours", type=int, default=168)
     parser.add_argument("--validation-hours", type=int, default=24)
+    parser.add_argument("--through", type=through_epoch,
+                        help="Train once on hours before this ISO time with UTC offset, then exit")
     args = parser.parse_args()
     if min(args.min_new_hours, args.validation_hours) < 1:
         parser.error("hour counts must be positive")
