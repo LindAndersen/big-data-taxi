@@ -1,11 +1,9 @@
 """
 Spark Structured Streaming: Kafka -> PostgreSQL.
 
-  taxi-events    -> number of trips per zone per hour -> table live_taxi
-  weather-events -> every hourly forecast as it is    -> table weather_forecasts
-
-Producers: components/Taxi-live (replayed taxi trips) and components/weather-forecast
-(Open-Meteo forecasts).
+Reads the replayed taxi trips from Kafka (producer: components/Taxi-live), counts pickups
+per Manhattan zone per hour and writes each finished hour to the backend's hourly_demand
+table (schema: database/schema.sql).
 
 Run locally:  python stream_to_postgres.py      (see README.md)
 In cluster:   live-streaming-deployment.yaml   (settings come from environment variables)
@@ -16,28 +14,29 @@ import pyspark
 from pyspark.sql import SparkSession, functions as F
 
 # Settings. The defaults match docker-compose.yml; in the cluster they come from the
-# chart's pipeline ConfigMap and Postgres Secret.
+# chart's pipeline ConfigMap, the Postgres Secret and the Deployment.
 KAFKA = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 TAXI_TOPIC = os.environ.get("KAFKA_TAXI_TOPIC", "taxi-events")
-WEATHER_TOPIC = os.environ.get("KAFKA_WEATHER_TOPIC", "weather-events")
-TAXI_TABLE = os.environ.get("POSTGRES_TAXI_TABLE", "live_taxi")
-WEATHER_TABLE = os.environ.get("POSTGRES_WEATHER_TABLE", "weather_forecasts")
+# Where to start reading the first time (no checkpoint yet): "earliest", "latest" or
+# a JSON offset like {"taxi-events":{"0":1234}}
+STARTING_OFFSETS = os.environ.get("STARTING_OFFSETS", "earliest")
 CHECKPOINTS = os.environ.get("CHECKPOINT_DIR", "out/checkpoints")
 PG_URL = "jdbc:postgresql://{}:{}/{}".format(
     os.environ.get("POSTGRES_HOST", "localhost"),
     os.environ.get("POSTGRES_PORT", "55432"),
-    os.environ.get("POSTGRES_DB", "taxi"),
+    os.environ.get("POSTGRES_DB", "taxi_demo"),
 )
-PG_PROPS = {
-    "user": os.environ.get("POSTGRES_USER", "taxi"),
-    "password": os.environ.get("POSTGRES_PASSWORD", "taxi"),
-    "driver": "org.postgresql.Driver",
-}
+PG_USER = os.environ.get("POSTGRES_USER", "taxi")
+PG_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "taxi")
+PG_PROPS = {"user": PG_USER, "password": PG_PASSWORD, "driver": "org.postgresql.Driver"}
 
-# The JSON fields we use from each Kafka message (see README.md). Other fields are ignored.
+# The backend's tables (database/schema.sql)
+DEMAND_TABLE = "hourly_demand"
+ZONES_TABLE = "taxi_zones"
+STAGING_TABLE = "hourly_demand_staging"  # created by this job, holds one micro-batch
+
+# The JSON fields we use from each Kafka message. Other fields are ignored.
 TAXI_SCHEMA = "tpep_pickup_datetime STRING, PULocationID INT"
-WEATHER_SCHEMA = ("forecast_for STRING, fetched_at STRING, temperature_c DOUBLE, "
-                  "humidity_pct DOUBLE, wind_speed_kmh DOUBLE, precipitation_mm DOUBLE")
 
 spark = (
     SparkSession.builder.appName("live-streaming")
@@ -46,7 +45,8 @@ spark = (
     .config("spark.jars.packages",
             f"org.apache.spark:spark-sql-kafka-0-10_2.13:{pyspark.__version__},"
             "org.postgresql:postgresql:42.7.4")
-    # Treat all times as plain New York clock time, like the Spark SQL job does
+    # Run everything in UTC, so timestamps reach Postgres unchanged
+    .config("spark.driver.extraJavaOptions", "-Duser.timezone=UTC")
     .config("spark.sql.session.timeZone", "UTC")
     .config("spark.sql.shuffle.partitions", "2")
     .getOrCreate()
@@ -54,38 +54,55 @@ spark = (
 spark.sparkContext.setLogLevel("WARN")
 
 
-def read_kafka(topic, schema):
-    """Stream of parsed JSON messages from one Kafka topic."""
-    return (
-        spark.readStream.format("kafka")
-        .option("kafka.bootstrap.servers", KAFKA)
-        .option("subscribe", topic)
-        .option("startingOffsets", "earliest")
-        .load()
-        .select(F.from_json(F.col("value").cast("string"), schema).alias("msg"))
-        .select("msg.*")
-    )
+def run_sql(sql):
+    """Run one SQL statement in Postgres, through the JDBC driver Spark already loaded."""
+    props = spark._jvm.java.util.Properties()
+    props.setProperty("user", PG_USER)
+    props.setProperty("password", PG_PASSWORD)
+    conn = spark._jvm.org.postgresql.Driver().connect(PG_URL, props)
+    try:
+        conn.createStatement().execute(sql)
+    finally:
+        conn.close()
 
 
-def append_to(table):
-    """foreachBatch function: append each micro-batch to a Postgres table.
-    Spark creates the table the first time."""
-    def write(batch, batch_id):
-        batch.write.jdbc(PG_URL, table, mode="append", properties=PG_PROPS)
-    return write
+def write_hours(batch, batch_id):
+    """foreachBatch: insert the finished zone-hours, or overwrite them if they exist.
+    Overwriting makes a re-run batch (after a crash) harmless."""
+    if batch.isEmpty():
+        # Most batches close no hour. Skip them: every INSERT on hourly_demand, even an
+        # empty one, fires the backend's change notification.
+        return
+    batch.write.jdbc(PG_URL, STAGING_TABLE, mode="overwrite",
+                     properties={**PG_PROPS, "truncate": "true"})
+    run_sql(f"""
+        INSERT INTO {DEMAND_TABLE} (pickup_hour, zone_id, trip_count, is_final)
+        SELECT pickup_hour, zone_id, trip_count, true FROM {STAGING_TABLE}
+        ON CONFLICT (pickup_hour, zone_id)
+        DO UPDATE SET trip_count = EXCLUDED.trip_count, is_final = true
+    """)
 
 
-# --- Taxi: count trips per zone per hour -------------------------------------------------
+# Manhattan zones from the backend's taxi_zones table. Other zones are dropped, because
+# hourly_demand only accepts zones that exist there.
+manhattan = spark.read.jdbc(PG_URL, ZONES_TABLE, properties=PG_PROPS).select("zone_id").cache()
+
 trips = (
-    read_kafka(TAXI_TOPIC, TAXI_SCHEMA)
+    spark.readStream.format("kafka")
+    .option("kafka.bootstrap.servers", KAFKA)
+    .option("subscribe", TAXI_TOPIC)
+    .option("startingOffsets", STARTING_OFFSETS)
+    .load()
+    .select(F.from_json(F.col("value").cast("string"), TAXI_SCHEMA).alias("msg"))
     .select(
-        F.to_timestamp("tpep_pickup_datetime").alias("pickup_ts"),  # New York clock time
-        F.col("PULocationID").alias("zone_id"),
+        F.to_timestamp("msg.tpep_pickup_datetime").alias("pickup_ts"),  # New York clock time
+        F.col("msg.PULocationID").alias("zone_id"),
     )
-    .where(F.col("pickup_ts").isNotNull() & F.col("zone_id").isNotNull())
+    .where(F.col("pickup_ts").isNotNull())
+    .join(F.broadcast(manhattan), "zone_id")
 )
 
-trip_counts = (
+hourly = (
     trips
     # Watermark: wait for trips up to 10 minutes late, then the hour is final.
     .withWatermark("pickup_ts", "10 minutes")
@@ -93,46 +110,22 @@ trip_counts = (
     .groupBy("zone_id", F.window("pickup_ts", "1 hour"))
     .agg(F.count("*").alias("trip_count"))
     .select(
+        # New York clock time -> UTC instant, as hourly_demand.pickup_hour expects
+        F.to_utc_timestamp("window.start", "America/New_York").alias("pickup_hour"),
         "zone_id",
-        F.col("window.start").cast("timestamp_ntz").alias("pickup_hour"),
         "trip_count",
     )
 )
 
-taxi_query = (
-    trip_counts.writeStream
+query = (
+    hourly.writeStream
     # Append mode: each zone-hour is written once, when the watermark has passed the hour.
     .outputMode("append")
-    .foreachBatch(append_to(TAXI_TABLE))
+    .foreachBatch(write_hours)
     .option("checkpointLocation", f"{CHECKPOINTS}/taxi")
     .trigger(processingTime="10 seconds")
     .start()
 )
 
-# --- Weather: pass every forecast straight through ---------------------------------------
-# A new forecast is fetched every day, so the same hour arrives several times.
-# All versions are kept; use the one with the newest fetched_at (see README.md).
-weather = (
-    read_kafka(WEATHER_TOPIC, WEATHER_SCHEMA)
-    .select(
-        # "2026-12-04T00:00:00-05:00": keep the New York clock time, drop the offset,
-        # so it lines up with pickup_hour in live_taxi
-        F.to_timestamp(F.substring("forecast_for", 1, 19)).cast("timestamp_ntz").alias("forecast_hour"),
-        # when the forecast was fetched, in UTC
-        F.to_timestamp("fetched_at").cast("timestamp_ntz").alias("fetched_at_utc"),
-        "temperature_c", "humidity_pct", "wind_speed_kmh", "precipitation_mm",
-    )
-    .where(F.col("forecast_hour").isNotNull())
-)
-
-weather_query = (
-    weather.writeStream
-    .outputMode("append")
-    .foreachBatch(append_to(WEATHER_TABLE))
-    .option("checkpointLocation", f"{CHECKPOINTS}/weather")
-    .trigger(processingTime="10 seconds")
-    .start()
-)
-
-print(f"Streaming {TAXI_TOPIC} -> {TAXI_TABLE} and {WEATHER_TOPIC} -> {WEATHER_TABLE}", flush=True)
-spark.streams.awaitAnyTermination()
+print(f"Streaming {TAXI_TOPIC} -> {DEMAND_TABLE}", flush=True)
+query.awaitTermination()

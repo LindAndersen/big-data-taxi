@@ -1,6 +1,6 @@
 # Runs stream_to_postgres.py in the cluster, the same way as the Spark SQL job:
 # public Spark image, script mounted from a ConfigMap, Spark in local mode in one pod.
-# Settings come from the chart's pipeline ConfigMap and Postgres Secret.
+# Settings come from the chart's pipeline ConfigMap and Postgres Secret, plus the env below.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,11 +21,17 @@ spec:
           command:
             - /opt/spark/bin/spark-submit
             - --conf=spark.jars.ivy=/tmp/.ivy2
+            - --conf=spark.driver.extraJavaOptions=-Duser.timezone=UTC
             - --packages=org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.0,org.postgresql:postgresql:42.7.4
             - /app/stream_to_postgres.py
           env:
             - { name: HOME, value: /tmp }
-            - { name: CHECKPOINT_DIR, value: "hdfs://taxi-platform-namenode:8020/checkpoints/live-streaming" }
+            # The backend's database (database/schema.sql), not the chart's default "taxi"
+            - { name: POSTGRES_DB, value: taxi_demo }
+            - { name: CHECKPOINT_DIR, value: "hdfs://taxi-platform-namenode:8020/checkpoints/hourly-demand" }
+            # Only used on the very first start: skip the test replays at the start of the
+            # topic and begin where the continuous replay (from 2025-01-01) starts.
+            - { name: STARTING_OFFSETS, value: '{"taxi-events":{"0":19279}}' }
           envFrom:
             - configMapRef: { name: taxi-platform-pipeline-config }
             - secretRef: { name: taxi-platform-postgresql }
