@@ -1,0 +1,67 @@
+# Recurring job: new live observations in Postgres -> appended to /processed/features.
+#
+# Runs prepare_training_observations.py (+ the shared features.py) in the public Apache Spark
+# image, mounted from the same ConfigMap as build-features-job.yaml:
+#
+#   kubectl -n bd-gr-02 create configmap build-features-script \
+#       --from-file=build_features.py=build_features.py --from-file=features.py=features.py \
+#       --from-file=prepare_training_observations.py=prepare_training_observations.py \
+#       --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -f prepare-training-cronjob.yaml
+#
+# Starts suspended. Set the schedule to run shortly BEFORE the ML training CronJob
+# (taxi-platform-ml-train), then resume it:
+#   kubectl -n bd-gr-02 patch cronjob prepare-training-observations -p '{"spec":{"suspend":false}}'
+# Run once by hand:
+#   kubectl -n bd-gr-02 create job --from=cronjob/prepare-training-observations prepare-manual
+#   kubectl -n bd-gr-02 logs -f job/prepare-manual
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: prepare-training-observations
+  namespace: bd-gr-02
+spec:
+  schedule: "50 * * * *"      # placeholder: every hour at :50
+  suspend: true
+  concurrencyPolicy: Forbid    # never two runs appending at the same time
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: prepare-training-observations
+              image: apache/spark:4.0.0-python3
+              command:
+                - /opt/spark/bin/spark-submit
+                - --master=local[2]
+                - --driver-memory=2g
+                - --conf=spark.jars.ivy=/tmp/.ivy2
+                - --packages=org.postgresql:postgresql:42.7.4
+                - /app/prepare_training_observations.py
+              env:
+                - name: HOME
+                  value: /tmp
+                # schema.sql lives in taxi_demo (the shared ConfigMap says POSTGRES_DB=taxi);
+                # env overrides envFrom
+                - name: POSTGRES_DB
+                  value: taxi_demo
+              envFrom:
+                - configMapRef:
+                    name: taxi-platform-pipeline-config
+                - secretRef:
+                    name: taxi-platform-postgresql
+              args:
+                - --zones=$(HDFS_URI)/historical/reference/taxi_zone_lookup.csv
+                - --out=$(HDFS_URI)$(HDFS_PROCESSED_PATH)/features
+              volumeMounts:
+                - name: script
+                  mountPath: /app
+              resources:
+                requests: { memory: 3Gi, ephemeral-storage: 1Gi }
+                limits: { memory: 3Gi, ephemeral-storage: 2Gi }
+          volumes:
+            - name: script
+              configMap:
+                name: build-features-script

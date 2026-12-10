@@ -3,5 +3,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jre-
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
-COPY build_features.py /app/build_features.py
+COPY features.py build_features.py prepare_training_observations.py /app/
 ENTRYPOINT ["python", "/app/build_features.py"]
