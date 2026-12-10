@@ -8,18 +8,22 @@ from pyspark.sql import SparkSession, functions as F
 from prepare_hourly import WEATHER_COLUMNS, calendar_columns, utc_hour, utc_timestamp, zone_hours
 
 
-def select_model(spark, model_root, as_of):
+def published_models(spark, model_root):
     conf = spark.sparkContext._jsc.hadoopConfiguration()
     root = spark._jvm.org.apache.hadoop.fs.Path(model_root)
     filesystem = root.getFileSystem(conf)
     versions = filesystem.listStatus(root) if filesystem.exists(root) else []
-    eligible = [
+    return sorted(
         (int(match[1]), version.getPath().toString())
         for version in versions
         if version.isDirectory()
         and (match := re.fullmatch(r"through-(-?\d+)", version.getPath().getName()))
-        and int(match[1]) <= as_of.timestamp()
-    ]
+    )
+
+
+def select_model(spark, model_root, as_of):
+    eligible = [version for version in published_models(spark, model_root)
+                if version[0] <= as_of.timestamp()]
     if not eligible:
         raise ValueError(f"No model in {model_root} trained through {as_of.isoformat()} or earlier")
     cutoff, path = max(eligible)
