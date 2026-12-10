@@ -1,9 +1,11 @@
 """
 Spark Structured Streaming: Kafka -> PostgreSQL.
 
-Reads the replayed taxi trips from Kafka (producer: components/Taxi-live), counts pickups
-per Manhattan zone per hour and writes each finished hour to the backend's hourly_demand
-table (schema: database/schema.sql).
+Two streams, both written to the backend's tables (schema: database/schema.sql):
+- taxi:    replayed taxi trips (producer: components/Taxi-live). Counts pickups per
+           Manhattan zone per hour and writes each finished hour to hourly_demand.
+- weather: replayed NOAA weather observations from Central Park. Each observation is
+           written to weather_observations as it arrives.
 
 Run locally:  python stream_to_postgres.py      (see README.md)
 In cluster:   live-streaming-deployment.yaml   (settings come from environment variables)
@@ -17,9 +19,11 @@ from pyspark.sql import SparkSession, functions as F
 # chart's pipeline ConfigMap, the Postgres Secret and the Deployment.
 KAFKA = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 TAXI_TOPIC = os.environ.get("KAFKA_TAXI_TOPIC", "taxi-events")
+WEATHER_TOPIC = os.environ.get("KAFKA_WEATHER_TOPIC", "weather-events")
 # Where to start reading the first time (no checkpoint yet): "earliest", "latest" or
 # a JSON offset like {"taxi-events":{"0":1234}}
 STARTING_OFFSETS = os.environ.get("STARTING_OFFSETS", "earliest")
+WEATHER_STARTING_OFFSETS = os.environ.get("WEATHER_STARTING_OFFSETS", "earliest")
 CHECKPOINTS = os.environ.get("CHECKPOINT_DIR", "out/checkpoints")
 PG_URL = "jdbc:postgresql://{}:{}/{}".format(
     os.environ.get("POSTGRES_HOST", "localhost"),
@@ -33,10 +37,19 @@ PG_PROPS = {"user": PG_USER, "password": PG_PASSWORD, "driver": "org.postgresql.
 # The backend's tables (database/schema.sql)
 DEMAND_TABLE = "hourly_demand"
 ZONES_TABLE = "taxi_zones"
-STAGING_TABLE = "hourly_demand_staging"  # created by this job, holds one micro-batch
+WEATHER_TABLE = "weather_observations"
+# Created by this job, each holds one micro-batch before it is upserted
+DEMAND_STAGING = "hourly_demand_staging"
+WEATHER_STAGING = "weather_observations_staging"
 
 # The JSON fields we use from each Kafka message. Other fields are ignored.
 TAXI_SCHEMA = "tpep_pickup_datetime STRING, PULocationID INT"
+# weather-events also carries Emil's Open-Meteo forecasts; we only take event_type
+# "weather.observation". observed_at is NOAA's DATE column: local *standard* time (UTC-5
+# all year), so it is converted with a fixed 5 hours, not with daylight saving time.
+WEATHER_SCHEMA = """event_type STRING, observed_at STRING, report_type STRING,
+    temperature_c DOUBLE, precipitation_mm DOUBLE, relative_humidity_pct DOUBLE,
+    wind_speed_mps DOUBLE, present_weather STRING, sky_conditions STRING"""
 
 spark = (
     SparkSession.builder.appName("live-streaming")
@@ -66,20 +79,41 @@ def run_sql(sql):
         conn.close()
 
 
-def write_hours(batch, batch_id):
-    """foreachBatch: insert the finished zone-hours, or overwrite them if they exist.
-    Overwriting makes a re-run batch (after a crash) harmless."""
+def upsert(batch, staging, sql):
+    """Copy a micro-batch to a staging table, then insert it into the backend's table
+    with `sql` (INSERT ... ON CONFLICT DO UPDATE). Overwriting existing rows makes a
+    re-run batch (after a crash) harmless."""
     if batch.isEmpty():
-        # Most batches close no hour. Skip them: every INSERT on hourly_demand, even an
-        # empty one, fires the backend's change notification.
+        # Most batches have nothing new. Skip them: every INSERT on the backend's tables,
+        # even an empty one, fires its change notification.
         return
-    batch.write.jdbc(PG_URL, STAGING_TABLE, mode="overwrite",
+    batch.write.jdbc(PG_URL, staging, mode="overwrite",
                      properties={**PG_PROPS, "truncate": "true"})
-    run_sql(f"""
+    run_sql(sql)
+
+
+def write_hours(batch, batch_id):
+    """foreachBatch for taxi: write the finished zone-hours."""
+    upsert(batch, DEMAND_STAGING, f"""
         INSERT INTO {DEMAND_TABLE} (pickup_hour, zone_id, trip_count, is_final)
-        SELECT pickup_hour, zone_id, trip_count, true FROM {STAGING_TABLE}
+        SELECT pickup_hour, zone_id, trip_count, true FROM {DEMAND_STAGING}
         ON CONFLICT (pickup_hour, zone_id)
         DO UPDATE SET trip_count = EXCLUDED.trip_count, is_final = true
+    """)
+
+
+WEATHER_COLUMNS = ["observed_at", "report_type", "temperature_c", "precipitation_mm",
+                   "relative_humidity_pct", "wind_speed_mps", "present_weather", "sky_conditions"]
+
+
+def write_weather(batch, batch_id):
+    """foreachBatch for weather: write the new observations."""
+    cols = ", ".join(WEATHER_COLUMNS)
+    updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in WEATHER_COLUMNS[2:])
+    # A report sent twice in one batch would make ON CONFLICT fail, so keep one
+    upsert(batch.dropDuplicates(["observed_at", "report_type"]), WEATHER_STAGING, f"""
+        INSERT INTO {WEATHER_TABLE} ({cols}) SELECT {cols} FROM {WEATHER_STAGING}
+        ON CONFLICT (observed_at, report_type) DO UPDATE SET {updates}
     """)
 
 
@@ -117,7 +151,24 @@ hourly = (
     )
 )
 
-query = (
+# Weather needs no window or watermark: each observation already is one row of
+# weather_observations, so it is written as soon as it arrives.
+weather = (
+    spark.readStream.format("kafka")
+    .option("kafka.bootstrap.servers", KAFKA)
+    .option("subscribe", WEATHER_TOPIC)
+    .option("startingOffsets", WEATHER_STARTING_OFFSETS)
+    .load()
+    .select(F.from_json(F.col("value").cast("string"), WEATHER_SCHEMA).alias("msg"))
+    .where(F.col("msg.event_type") == "weather.observation")
+    .select("msg.*")
+    # NOAA local standard time -> UTC
+    .withColumn("observed_at", F.to_timestamp("observed_at") + F.expr("INTERVAL 5 HOURS"))
+    .where(F.col("observed_at").isNotNull() & F.col("report_type").isNotNull())
+    .select(*WEATHER_COLUMNS)
+)
+
+(
     hourly.writeStream
     # Append mode: each zone-hour is written once, when the watermark has passed the hour.
     .outputMode("append")
@@ -126,6 +177,14 @@ query = (
     .trigger(processingTime="10 seconds")
     .start()
 )
+(
+    weather.writeStream
+    .foreachBatch(write_weather)
+    .option("checkpointLocation", f"{CHECKPOINTS}/weather")
+    .trigger(processingTime="10 seconds")
+    .start()
+)
 
-print(f"Streaming {TAXI_TOPIC} -> {DEMAND_TABLE}", flush=True)
-query.awaitTermination()
+print(f"Streaming {TAXI_TOPIC} -> {DEMAND_TABLE} and {WEATHER_TOPIC} -> {WEATHER_TABLE}",
+      flush=True)
+spark.streams.awaitAnyTermination()
