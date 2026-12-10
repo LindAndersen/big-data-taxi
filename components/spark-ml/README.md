@@ -106,9 +106,24 @@ For the optional preparation job's UTC timestamps, use its output path and
 omit `--pickup-hour-timezone`. Use a fresh model root if you trained a model
 before the switch to `wind_speed` and Sunday-first weekdays.
 
-The first model is a ridge regression with categorical zone, month, weekday,
-and hour-of-day features. Missing weather gets a filled value and a separate
-missingness indicator. The pipeline clips predictions to zero or above.
+The model is a ridge regression (`regParam=0.01`) with a combined
+zone × weekday × hour category, so each zone has its own weekly rhythm, plus
+month, a US-holiday flag and the four weather values. The combined category and
+the holiday flag are computed inside the saved pipeline from `zone_id`,
+`weekday`, `hour_of_day` and `pickup_hour`, so the scorer needs no extra inputs.
+Missing weather gets a filled value and a separate missingness indicator. The
+pipeline clips predictions to zero or above.
+
+Training uses a rolling window of the last `--history-days` days (default 730)
+before the newest hour. Older demand levels (pre-2023 volumes, the 2020
+collapse) made the model markedly worse. On the last 8 weeks of 2024 the MAE
+went from 46.4 (separate zone/weekday/hour effects, all data since 2017) to
+16.8 pickups per zone-hour.
+
+`--through <ISO time with offset>` trains once on hours before that time,
+ignoring newer published models. Use it to publish a backfill model for
+forecasts issued before the regular models' cutoff; see
+[the simulation guide](../../deploy/simulation.md).
 
 The job holds out the latest completed hours and reports mean absolute error
 in pickups per zone-hour. The baseline uses the training mean for the same

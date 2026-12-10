@@ -64,15 +64,14 @@ forecasts are scored without lookahead. Run it once; it stays in the model root.
 import json, sys
 spec = json.load(sys.stdin)["spec"]["jobTemplate"]["spec"]
 c = spec["template"]["spec"]["containers"][0]
-old, new = c["image"], "frederiklindandersen/taxi-ml:0.2.3"
-c["image"] = new
-c["args"] = [a.replace(old, new) for a in c["args"]] + ["--through", "2024-12-25T00:00:00-05:00"]
+c["args"] = c["args"] + ["--through", "2024-12-25T00:00:00-05:00"]
 print(json.dumps({"apiVersion": "batch/v1", "kind": "Job",
                   "metadata": {"name": "taxi-ml-train-backfill-20241225"}, "spec": spec}))
 ' | "${kube[@]}" apply -f -
 ```
 
-It publishes `through-1735102800` next to the regular models. The scorer picks it
+It needs `taxi-ml:0.2.3` or newer as the training image. It publishes
+`through-1735102800` next to the regular models. The scorer picks it
 up automatically and uses it only for forecasts issued before the next cutoff.
 
 ## Start the producers

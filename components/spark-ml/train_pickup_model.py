@@ -1,7 +1,7 @@
 import argparse
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -12,9 +12,36 @@ from pyspark.ml.regression import LinearRegression
 from pyspark.sql import SparkSession, functions as F
 from pyspark.sql.types import TimestampNTZType
 
-CATEGORIES = ("zone_id", "month", "weekday", "hour_of_day")
+# Each zone gets its own weekly rhythm (zone x weekday x hour), plus a month effect.
+CATEGORIES = ("zone_weekday_hour", "month")
 WEATHER = ("temperature", "precipitation", "humidity", "wind_speed")
 LABEL = "trip_count"
+HOLIDAY_TIMEZONE = "America/New_York"
+
+
+def _nth_weekday(year, month, weekday, n):
+    first = date(year, month, 1)
+    return first + timedelta(days=(weekday - first.weekday()) % 7, weeks=n - 1)
+
+
+def _last_weekday(year, month, weekday):
+    last = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+    return last - timedelta(days=(last.weekday() - weekday) % 7)
+
+
+def holidays(first_year=2009, last_year=2035):
+    """US federal holidays plus Christmas Eve, New Year's Eve and the day after Thanksgiving."""
+    days = []
+    for year in range(first_year, last_year + 1):
+        thanksgiving = _nth_weekday(year, 11, 3, 4)
+        days += [
+            date(year, 1, 1), _nth_weekday(year, 1, 0, 3), _nth_weekday(year, 2, 0, 3),
+            _last_weekday(year, 5, 0), date(year, 6, 19), date(year, 7, 4),
+            _nth_weekday(year, 9, 0, 1), _nth_weekday(year, 10, 0, 2), date(year, 11, 11),
+            thanksgiving, thanksgiving + timedelta(days=1),
+            date(year, 12, 24), date(year, 12, 25), date(year, 12, 31),
+        ]
+    return sorted(set(days))
 
 
 def model_pipeline():
@@ -28,6 +55,14 @@ def model_pipeline():
                 f"CASE WHEN {name} IS NULL OR ISNAN({name}) THEN 1.0 ELSE 0.0 END AS {flag}",
             ]
         )
+    holiday_dates = ", ".join(f"DATE'{day.isoformat()}'" for day in holidays())
+    expressions.extend(
+        [
+            "CONCAT_WS('_', zone_id, weekday, hour_of_day) AS zone_weekday_hour",
+            f"CASE WHEN TO_DATE(FROM_UTC_TIMESTAMP(pickup_hour, '{HOLIDAY_TIMEZONE}')) "
+            f"IN ({holiday_dates}) THEN CAST(1.0 AS DOUBLE) ELSE CAST(0.0 AS DOUBLE) END AS holiday",
+        ]
+    )
     indexes = [f"{name}_index" for name in CATEGORIES]
     vectors = [f"{name}_vector" for name in CATEGORIES]
     return Pipeline(
@@ -35,9 +70,10 @@ def model_pipeline():
             SQLTransformer(statement=f"SELECT *, {', '.join(expressions)} FROM __THIS__"),
             StringIndexer(inputCols=list(CATEGORIES), outputCols=indexes, handleInvalid="keep"),
             OneHotEncoder(inputCols=indexes, outputCols=vectors, dropLast=False),
-            VectorAssembler(inputCols=vectors + weather_values + weather_flags, outputCol="features"),
+            VectorAssembler(inputCols=vectors + weather_values + weather_flags + ["holiday"], outputCol="features"),
             LinearRegression(
-                labelCol=LABEL, predictionCol="raw_pickup_prediction", regParam=0.1, solver="l-bfgs"
+                labelCol=LABEL, predictionCol="raw_pickup_prediction", regParam=0.01, solver="l-bfgs",
+                maxIter=200,
             ),
             SQLTransformer(
                 statement="SELECT *, GREATEST(raw_pickup_prediction, 0.0) AS prediction FROM __THIS__"
@@ -88,7 +124,9 @@ def train(spark, args):
         if version.isDirectory() and (match := re.fullmatch(r"through-(-?\d+)", version.getPath().getName()))
     ]
 
-    features = spark.read.parquet(args.features).select("pickup_hour", LABEL, *CATEGORIES, *WEATHER)
+    features = spark.read.parquet(args.features).select(
+        "pickup_hour", LABEL, "zone_id", "month", "weekday", "hour_of_day", *WEATHER
+    )
     if isinstance(features.schema["pickup_hour"].dataType, TimestampNTZType):
         if args.pickup_hour_timezone is None:
             raise ValueError("--pickup-hour-timezone is required for timestamp_ntz pickup_hour values")
@@ -100,6 +138,12 @@ def train(spark, args):
         # A backfill model trained only on hours before a fixed cutoff, so forecasts
         # issued before the regular models' cutoffs can be scored without lookahead.
         features = features.where(F.col("pickup_hour").cast("long") < args.through)
+    # Train on a rolling window: older demand levels (pre-2023, the 2020 collapse) hurt accuracy.
+    last_epoch = features.agg(F.max(F.col("pickup_hour").cast("long"))).first()[0]
+    if last_epoch is not None:
+        features = features.where(
+            F.col("pickup_hour").cast("long") > last_epoch - args.history_days * 86400
+        )
     features.persist()
     try:
         hours = features.select("pickup_hour").distinct()
@@ -153,10 +197,12 @@ def main():
     parser.add_argument("--model-root", default="/models/pickup-regression")
     parser.add_argument("--min-new-hours", type=int, default=168)
     parser.add_argument("--validation-hours", type=int, default=24)
+    parser.add_argument("--history-days", type=int, default=730,
+                        help="Train only on this many days before the newest hour")
     parser.add_argument("--through", type=through_epoch,
                         help="Train once on hours before this ISO time with UTC offset, then exit")
     args = parser.parse_args()
-    if min(args.min_new_hours, args.validation_hours) < 1:
+    if min(args.min_new_hours, args.validation_hours, args.history_days) < 1:
         parser.error("hour counts must be positive")
     if args.pickup_hour_timezone is not None:
         try:

@@ -4,7 +4,7 @@ sparkSql:
   outputPath: /processed/features-metric
 
 ml:
-  image: frederiklindandersen/taxi-ml:0.2.0
+  image: frederiklindandersen/taxi-ml:0.2.4
   training:
     featuresPath: /processed/features-metric
     suspend: false
@@ -12,7 +12,7 @@ ml:
   prediction:
     enabled: true
     source: postgres
-    image: frederiklindandersen/taxi-ml:0.2.2
+    image: frederiklindandersen/taxi-ml:0.2.4
     database: taxi_demo
 
 liveArchive:
