@@ -38,7 +38,7 @@ Deployment and apply the manifest.
 
 ```console
 docker buildx build --platform linux/amd64 --push \
-    -t frederiklindandersen/taxi-streaming:0.1.2 .
+    -t frederiklindandersen/taxi-streaming:0.1.3 .
 kubectl apply -f live-streaming-deployment.yaml
 kubectl -n bd-gr-02 logs -f deploy/live-streaming
 ```
@@ -53,8 +53,11 @@ The incremental taxi stream uses the new `taxi-increments` checkpoint. For
 cutover from the older stream, verify Kafka still retains the simulation start
 offset and that there are no existing partial counts from those offsets.
 Re-reading that range rebuilds open counts while preserving finalized hours.
-For a future intentional reset, use a fresh checkpoint and stream ID so
-PostgreSQL treats the new batch sequence separately.
+For an intentional reset, use the dashboard's Reset button or
+`POST /api/simulation/reset`. It increments the simulation generation and
+clears `taxi_stream_progress`; the stream keeps its checkpoint and PostgreSQL
+drops increments and forecasts from older generations, so no new checkpoint or
+stream ID is needed.
 
 ## Run locally
 

@@ -8,7 +8,7 @@ data cache so the graphs update in place without resetting filters or selections
 | Service | Method | Result |
 | --- | --- | --- |
 | Zones | `getZones(signal?)` | Locally stored Manhattan `ZoneCollection` |
-| Clock | `getCurrentTime(signal?)` | `{ asOf, timeZone, running, speed }` |
+| Clock | `getCurrentTime(signal?)` | `{ asOf, timeZone, running, speed, generation }` from `GET /api/simulation` |
 | Demand | `fetchDemand(range, signal?)` | Stored demand and forecast revisions for the range |
 | Demand | `demandAt(snapshot, asOf)` | Individual zone-hours visible at the simulation time |
 | Weather | `fetchWeatherForecasts(date, signal?)` | Central Park forecast revisions for the date |
@@ -32,8 +32,9 @@ Each observation is a discriminated union:
 { status: 'unavailable', pickups: null }
 ```
 
-Intervals use `[start, end)`. When Spark finalizes an observed hour it writes
-a final row for every zone, including zero pickups where applicable. Open hours
+Intervals use `[start, end)`. When PostgreSQL finalizes an observed hour
+(`apply_taxi_pickup_batch`, 10 minutes of event time after the hour ends) it
+writes a final row for every zone, including zero pickups where applicable. Open hours
 and hours without any final records can still have unavailable rows. The frontend displays the stored partial count directly and does not infer
 or reconstruct its within-hour progress. The simulation clock controls event
 publication upstream. Finalized-hour eligibility and prediction-issuance checks
@@ -115,7 +116,7 @@ taxi parquet. Those source datasets remain untouched and outside the browser bun
 | `getDatesInRange` | Validate and enumerate inclusive calendar dates, including leap days and DST dates. |
 | `getCompletedDateRange` | Derive the completed-day preset boundaries from the snapshot's New York date. |
 | `deterministicFraction` | Map a string key to a stable fraction without mutable random state. Shared only by mock generators. |
-| `createMockClockService` / `getCurrentTime` | Validate one configured instant, then return that fixed snapshot; reject cancelled requests. |
+| `createMockClockService` | Fixed-instant clock kept in `src/mocks` for offline use; the app itself reads the backend clock through `getSimulation`. |
 | `observeHour` | Private demand helper that reveals complete, partial, or unavailable observations at the snapshot. |
 | `generateDemand` | Produce unique individual zone-hour records from fixed profiles and hashes, then apply observation availability. |
 | `generateDemandRange` | Yield one day's records at a time to keep raw range observations out of retained summary state. |

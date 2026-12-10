@@ -28,7 +28,7 @@ export function DateControls({ date, today, asOf, onSelectDate }: DateControlsPr
     <Button variant="ghost" className="mt-2 w-full" onClick={() => onSelectDate(today)}><CornerDownLeft />Today</Button>
     <div className="mt-4 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground sm:col-span-3">
       <span className="font-medium text-foreground">{mode === 'past' ? 'Historical observations' : mode === 'future' ? 'Forecast only' : 'Observations so far'}</span>
-      <p className="mt-1">{mode === 'past' ? 'Completed hours include predicted and actual pickups.' : mode === 'future' ? 'Future intervals show predictions only for the fixed demo snapshot.' : 'The current hour is incomplete and is excluded from forecast comparisons.'}</p>
+      <p className="mt-1">{mode === 'past' ? 'Completed hours include predicted and actual pickups.' : mode === 'future' ? 'Future intervals show the latest predictions issued by the simulation time.' : 'The current hour is incomplete and is excluded from forecast comparisons.'}</p>
       <p className="mt-3 text-[10px]">All dates and hours use New York time.</p>
       <p className="mt-1 text-[10px]">{Temporal.Instant.from(asOf).toZonedDateTimeISO(TAXI_TIME_ZONE).offset === '-05:00' ? 'Demo clock: EST (UTC−05)' : 'Demo clock: EDT (UTC−04)'}</p>
     </div>

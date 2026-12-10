@@ -449,9 +449,22 @@ All changes are in [e501999]. Image
 - NOAA times are local standard time (UTC−5 all year) and are converted to
   UTC.
 - `"T"` (trace) precipitation becomes 0.0.
-- Checkpoint: the last observation time.
 - It is only used by the optional `noaaReplay` Helm template, which is
-  disabled. **It is currently broken**; see [Known issues](#known-issues).
+  disabled.
+- **Reset support (fixed after the change log was first written).**
+  - As written in [e501999], it called `wait_until_issued(clock_url, observed)`
+    with two arguments. The repo's `replay_archive.py` (and image
+    `taxi-weather-replay:0.2.0`) take three, so it only worked with the older
+    `0.1.0` image. Its events also carried no generation.
+  - It now mirrors the forecast replay: it reads the generation from the
+    clock and tags every event with `simulation_generation`.
+  - It keeps a checkpoint per generation (`last-observation-<generation>.txt`).
+  - It stops when the clock moves to a new generation, and replays from the
+    start for the new run.
+  - The chart default `noaaReplay.image` is now `taxi-weather-replay:0.2.0`.
+  - Tested locally with a fake clock and a stub Kafka producer: `FM-15`
+    reports only, trace precipitation becomes 0, the checkpoint advances, and
+    a reset stops it early.
 
 ### `README.md` (changed [e501999], [07e7d65])
 
@@ -741,7 +754,8 @@ All changes are in [e501999].
   `taxi-ml:0.2.1`. It stays disabled by default.
 - New `liveArchive` (disabled; `taxi-streaming:0.1.0`).
 - New `noaaReplay` (disabled; service account `taxi-replay`; loader
-  `taxi-replay:0.1.0`; image `taxi-weather-replay:0.1.0`; years 2025 and
+  `taxi-replay:0.1.0`; image `taxi-weather-replay:0.1.0`, later `0.2.0`
+  for the NOAA fix; years 2025 and
   2026).
 - Backend and frontend images moved from `mikkel1510/*:v2` to
   `frederiklindandersen/taxi-backend:0.3.3` and `taxi-frontend:0.3.3`.
@@ -960,11 +974,6 @@ Other operations, in order:
 
 ## Known issues
 
-- **The NOAA replay is broken** (optional live-weather profile only).
-  `replay_noaa.py` calls `wait_until_issued(clock_url, observed)` with two
-  arguments. Since [e501999] that function takes three (`generation`), so the
-  replay would fail on its first observation. Its events also carry no
-  `simulation_generation`.
 - **The backend restarted once after missed health checks.** Even
   `/healthz`, which does no database work, timed out, so the Node process
   was blocked. A large API response is suspected but not confirmed. Look at
@@ -982,16 +991,19 @@ Other operations, in order:
   recent-demand (lag) features, or a model per zone group.
 - **`/live_archive` contains events from earlier simulation runs.** Each
   carries its `simulation_generation`.
-- **Out-of-date documentation:**
-  - The frontend date panel still says "Future intervals show predictions
-    only for the fixed demo snapshot" (`components/explorer/date-controls.tsx`).
-  - `components/frontend/docs/data-services.md` lists the clock contract
-    without `generation`, and says *Spark* finalizes hours, when PostgreSQL
-    does.
-  - `components/live-streaming/README.md` says to use a fresh checkpoint and
-    stream ID for an intentional reset; the generation-based reset
-    endpoint replaces that.
-  - Image tags in build examples lag behind what is deployed:
-    - `Taxi-live/README.md` shows `taxi-continuous:0.2.0` (deployed: `0.3.0`);
-    - `spark-sql/README.md` shows `0.2.0` (deployed: `0.3.1`);
-    - `live-streaming/README.md` shows `0.1.2` (deployed: `0.1.3`).
+- **Resolved after the change log was first written:**
+  - The NOAA replay bug; see [Weather forecast](#weather-forecast-componentsweather-forecast).
+  - Out-of-date documentation and UI text:
+    - The frontend date panel said "Future intervals show predictions only for
+      the fixed demo snapshot". It now says "Future intervals show the latest
+      predictions issued by the simulation time" (`date-controls.tsx`). This
+      reaches the cluster with the next frontend image; `0.3.4` still shows
+      the old text.
+    - `components/frontend/docs/data-services.md`: the clock contract
+      includes `generation`; hours are finalized by PostgreSQL
+      (`apply_taxi_pickup_batch`), not Spark; the mock clock row says it is
+      unused by the app.
+    - `components/live-streaming/README.md`: intentional resets use the reset
+      endpoint and generations instead of a fresh checkpoint and stream ID.
+    - Build examples now show the deployed tags: `taxi-continuous:0.3.0`,
+      `taxi-spark-sql:0.3.1`, `taxi-streaming:0.1.3`.

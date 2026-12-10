@@ -75,7 +75,7 @@ From the repository root, publish the image tag configured in the chart's
 
 ```sh
 docker buildx build --platform linux/amd64 --push \
-  -t frederiklindandersen/taxi-spark-sql:0.2.0 components/spark-sql
+  -t frederiklindandersen/taxi-spark-sql:0.3.1 components/spark-sql
 helm upgrade --install taxi-platform deploy/helm/taxi-platform
 ```
 

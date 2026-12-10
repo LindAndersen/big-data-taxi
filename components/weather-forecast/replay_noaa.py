@@ -5,13 +5,14 @@ import csv
 import json
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from itertools import groupby
 from pathlib import Path
 
 from kafka import KafkaProducer
 
-from replay_archive import timestamp, wait_until_issued
+from replay_archive import clock_snapshot, timestamp, wait_until_issued
 
 
 LOCAL_STANDARD_TIME = timezone(timedelta(hours=-5))
@@ -59,14 +60,17 @@ def reports(files):
                 }
 
 
-def replay(files, checkpoint, clock_url, producer, topic):
+def replay(files, checkpoint, clock_url, producer, topic, generation):
+    """Publish observations for one simulation run; return early if the run is reset."""
     last_observed = timestamp(checkpoint.read_text().strip()) if checkpoint.exists() else None
     for observed, group in groupby(reports(files), key=lambda item: item[0]):
         if last_observed is not None and observed <= last_observed:
             continue
-        wait_until_issued(clock_url, observed)
+        if not wait_until_issued(clock_url, observed, generation):
+            return
         for _, event in group:
-            producer.send(topic, json.dumps(event, allow_nan=False).encode()).get(timeout=60)
+            payload = {**event, "simulation_generation": generation}
+            producer.send(topic, json.dumps(payload, allow_nan=False).encode()).get(timeout=60)
         temporary = checkpoint.with_suffix(".tmp")
         temporary.write_text(observed.isoformat())
         temporary.replace(checkpoint)
@@ -79,8 +83,18 @@ def main():
     args = parser.parse_args()
     producer = KafkaProducer(bootstrap_servers=os.environ["KAFKA_BOOTSTRAP_SERVERS"], acks="all")
     try:
-        replay(args.files, args.checkpoint, os.environ["SIMULATION_CLOCK_URL"], producer,
-               os.environ["KAFKA_WEATHER_TOPIC"])
+        clock_url = os.environ["SIMULATION_CLOCK_URL"]
+        previous = None
+        while True:
+            # Each simulation generation (reset) replays from the start with its own checkpoint.
+            generation = clock_snapshot(clock_url)["generation"]
+            if generation == previous:
+                time.sleep(1)
+                continue
+            checkpoint = (args.checkpoint.with_name(f"{args.checkpoint.stem}-{generation}{args.checkpoint.suffix}")
+                          if generation else args.checkpoint)
+            replay(args.files, checkpoint, clock_url, producer, os.environ["KAFKA_WEATHER_TOPIC"], generation)
+            previous = generation
     finally:
         producer.close(timeout=10)
 

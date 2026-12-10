@@ -78,7 +78,7 @@ Jobbet `taxi-continuous` bruger den eksisterende servicekonto `taxi-replay`, pla
 Byg og publicer imaget med et nyt tag fra projektets rodmappe. Opdatér image-tagget i manifestet før du starter jobbet.
 
 ```powershell
-docker buildx build --platform linux/amd64 --push -f components/Taxi-live/continuous.Dockerfile -t frederiklindandersen/taxi-continuous:0.2.0 components/Taxi-live
+docker buildx build --platform linux/amd64 --push -f components/Taxi-live/continuous.Dockerfile -t frederiklindandersen/taxi-continuous:0.3.0 components/Taxi-live
 kubectl -n bd-gr-02 apply -f components/Taxi-live/pod/continuous.yaml
 ```
 

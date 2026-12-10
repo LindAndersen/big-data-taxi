@@ -57,7 +57,7 @@ noaaReplay:
   enabled: false
   serviceAccountName: taxi-replay
   loaderImage: frederiklindandersen/taxi-replay:0.1.0
-  image: frederiklindandersen/taxi-weather-replay:0.1.0
+  image: frederiklindandersen/taxi-weather-replay:0.2.0
   years: [2025, 2026]
 
 hdfs:
