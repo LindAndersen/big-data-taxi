@@ -1,53 +1,60 @@
 # Live streaming
 
 [stream_to_postgres.py](stream_to_postgres.py) is a Spark Structured Streaming job with two streams
-from Kafka into the backend's tables in the `taxi_demo` database (schema: `database/schema.sql`):
+from Kafka into the `taxi_demo` database:
 
 - **Taxi:** replayed taxi trips (`taxi-events`, producer: [Taxi-live](../Taxi-live)). Counts pickups
   per Manhattan zone per hour and writes them to `hourly_demand`.
-- **Weather:** replayed NOAA Central Park observations (`weather-events`, `event_type`
-  `weather.observation`). Each report is written to `weather_observations`. Emil's Open-Meteo
-  forecasts on the same topic are ignored. [replay_weather.py](replay_weather.py) shows the message
-  format; in the cluster nothing sends these messages yet.
+- **Weather:** Central Park forecasts (`weather-events`, `event_type` `weather.forecast`,
+  producer: [weather-forecast](../weather-forecast)). Each revision is written to
+  `ml_ready_weather_forecasts` for prediction and recurring feature preparation.
+  Historical observations are handled by the [batch job](../spark-sql).
 
 ## How it works
 
 - Trips are counted by the hour they **happened** in, not when they arrived, so replay speed doesn't matter.
-- An hour is written once it's finished: when a trip 10 minutes past its end arrives (the watermark).
-  Later trips for that hour are ignored, so **replays must move forward in time**.
+- Spark groups each microbatch by zone and pickup hour. PostgreSQL adds those
+  counts to the open hour and commits immediately, so the dashboard can show
+  pickups while the hour is still open.
+- PostgreSQL finalizes an observed hour when the latest pickup timestamp reaches
+  10 minutes after the hour ends. Finalized counts stay fixed and omitted zones
+  are written with zero pickups.
 - Only zones in the backend's `taxi_zones` table (Manhattan) are kept.
 - `pickup_hour` is stored as a UTC instant (the trips are New York clock time).
-- Weather needs no window or watermark: each report is already one row, written as it arrives.
-  NOAA times are local standard time (UTC-5 all year) and are stored as UTC.
-- Rows are upserted (hours with `is_final = true`), so a re-run batch or an existing row is simply overwritten.
+- Each forecast revision is written as it arrives. The target hour and fetch time
+  are stored as UTC instants. A duplicate target hour and fetch time keeps the
+  original row, while a later fetch adds a new revision.
 - Progress is saved in a checkpoint, so a restarted job continues where it stopped.
-
-## Demo
-
-```console
-components/live-streaming/demo.sh
-```
-
-Runs the whole pipeline on your laptop in about 2 minutes, without touching the cluster: local
-Kafka and Postgres with the backend's schema, the streaming job, and the real taxi producer
-replaying 15 Jan 2025, 16:00-19:00 at 300x, plus the NOAA weather reports of those hours. It shows
-`hourly_demand` filling up hour by hour and `weather_observations` report by report, then cleans
-up. Needs Docker, Java 17+ and Python 3; the first run downloads the TLC January 2025 file
-(~60 MB) and the NOAA 2025 Central Park file (~7 MB) into `data/`.
+  PostgreSQL records the last applied Spark batch with the counts in one transaction
+  so retries of a committed batch do not add pickups again.
 
 ## Run in the cluster
 
+Apply the [forecast schema](../../database/README.md#apply-the-forecast-schema),
+[taxi accumulator](../../database/README.md#apply-the-taxi-stream-accumulator),
+and [change notifications](../../database/README.md#apply-change-notifications)
+to `taxi_demo` first. From this directory, publish the image named in the
+Deployment and apply the manifest.
+
 ```console
-kubectl -n bd-gr-02 create configmap live-streaming-script \
-    --from-file=stream_to_postgres.py --dry-run=client -o yaml | kubectl apply -f -
+docker buildx build --platform linux/amd64 --push \
+    -t frederiklindandersen/taxi-streaming:0.1.2 .
 kubectl apply -f live-streaming-deployment.yaml
 kubectl -n bd-gr-02 logs -f deploy/live-streaming
 ```
 
-After changing the script, re-run the first command and `kubectl -n bd-gr-02 rollout restart deploy/live-streaming`.
-`STARTING_OFFSETS` in the Deployment is only used before a checkpoint exists. To start over, delete the
-Deployment and the HDFS checkpoint (`/checkpoints/hourly-demand`). Weather starts at the beginning of
-`weather-events` (`WEATHER_STARTING_OFFSETS`, default `earliest`).
+After changing the script, publish a new image tag and update the Deployment.
+The forecast stream has its own `weather-forecasts` checkpoint and starts at the
+earliest retained Kafka offset by default. The shared cluster Deployment pins
+`STARTING_OFFSETS` and `WEATHER_STARTING_OFFSETS` to the clean simulation boundary.
+Spark uses these offsets on the first start and uses its checkpoints on restarts.
+
+The incremental taxi stream uses the new `taxi-increments` checkpoint. For
+cutover from the older stream, verify Kafka still retains the simulation start
+offset and that there are no existing partial counts from those offsets.
+Re-reading that range rebuilds open counts while preserving finalized hours.
+For a future intentional reset, use a fresh checkpoint and stream ID so
+PostgreSQL treats the new batch sequence separately.
 
 ## Run locally
 
@@ -57,6 +64,9 @@ Needs Docker, Python and Java 17+. Apply the backend's schema (`database/`) to t
 docker compose up -d                 # Kafka on localhost:9092, Postgres on localhost:55432
 docker compose exec postgres createdb -U taxi taxi_demo
 docker compose exec -T postgres psql -U taxi -d taxi_demo < ../../database/schema.sql
+docker compose exec -T postgres psql -U taxi -d taxi_demo < ../../database/forecast_schema.sql
+docker compose exec -T postgres psql -U taxi -d taxi_demo < ../../database/taxi_stream.sql
+docker compose exec -T postgres psql -U taxi -d taxi_demo < ../../database/notifications.sql
 docker compose exec -T postgres psql -U taxi -d taxi_demo < ../../database/seed_zones.sql
 python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
 python stream_to_postgres.py        # on VPN: SPARK_LOCAL_IP=127.0.0.1 python stream_to_postgres.py
@@ -64,4 +74,6 @@ python stream_to_postgres.py        # on VPN: SPARK_LOCAL_IP=127.0.0.1 python st
 
 To send data, pipe the output of `producer.py --preview` (see its README) into
 `docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic taxi-events`.
+For forecasts, pipe the output of `python ../weather-forecast/forecast.py` into the
+same command with `--topic weather-events`.
 Start over with `docker compose down -v && rm -rf out`.

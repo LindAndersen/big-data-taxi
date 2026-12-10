@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Clock3 } from 'lucide-react'
-import type { ClockSnapshot } from '../types/time'
+import type { SimulationSnapshot } from '../services/simulation'
 import { getCompletedDateRange, TAXI_TIME_ZONE } from '../lib/time'
 import { hasCompletePredictions } from '../lib/demand-calculations'
 import { useDemoClock } from '../hooks/use-explorer-data'
@@ -14,21 +14,21 @@ import { GeographicOverview } from '../components/overview/geographic-overview'
 
 export function Overview() {
   const clock = useDemoClock()
-  if (clock.isPending) return <Card><DataNotice pending message="Loading the demo clock…" /></Card>
-  if (clock.isError) return <Card><DataNotice message="The demo clock could not be loaded." onRetry={() => void clock.refetch()} /></Card>
-  return <OverviewContent key={clock.data.asOf} clock={clock.data} />
+  if (clock.isPending) return <Card><DataNotice pending message="Loading the simulation clock…" /></Card>
+  if (!clock.data) return <Card><DataNotice message="The simulation clock could not be loaded." onRetry={() => void clock.refetch()} /></Card>
+  return <OverviewContent key={clock.data.generation} clock={clock.data} />
 }
 
 /** One applied range drives every analytical view; draft date edits live in RangeControls. */
-function OverviewContent({ clock }: { clock: ClockSnapshot }) {
+function OverviewContent({ clock }: { clock: SimulationSnapshot }) {
   const [range, setRange] = useState(() => getCompletedDateRange(7, clock.asOf))
-  const query = useOverviewData(range, clock.asOf)
+  const query = useOverviewData(range, clock.asOf, clock.generation)
   const snapshot = new Intl.DateTimeFormat('en-US', { timeZone: TAXI_TIME_ZONE, month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).format(new Date(clock.asOf))
   return <div className="space-y-6">
-    <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="eyebrow">The bigger picture</p><h1 className="page-title">Overview</h1><p className="page-description">Demand trends and forecast performance across Manhattan.</p></div><div className="rounded-lg border border-border bg-white px-3 py-2 text-[10px] leading-relaxed text-muted-foreground"><span className="flex items-center gap-1.5 font-medium text-foreground"><Clock3 className="size-3" />Fixed demo snapshot</span>{snapshot}</div></div>
+    <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="eyebrow">The bigger picture</p><h1 className="page-title">Overview</h1><p className="page-description">Demand trends and forecast performance across Manhattan.</p></div><div className="rounded-lg border border-border bg-white px-3 py-2 text-[10px] leading-relaxed text-muted-foreground"><span className="flex items-center gap-1.5 font-medium text-foreground"><Clock3 className="size-3" />Simulation time</span>{snapshot}</div></div>
     <RangeControls range={range} asOf={clock.asOf} onChange={setRange} />
     {query.isPending ? <Card><DataNotice pending message="Loading demand and model performance…" /></Card>
-      : query.isError ? <Card><DataNotice message="The overview could not be loaded for this range." onRetry={() => void query.refetch()} /></Card>
+      : !query.data ? <Card><DataNotice message="The overview could not be loaded for this range." onRetry={() => void query.refetch()} /></Card>
         : query.data.zoneCount === 0 ? <Card><DataNotice message="No demand data is available for this range." /></Card>
           : <>
             <SummaryCards summary={query.data} />

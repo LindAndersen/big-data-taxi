@@ -1,52 +1,28 @@
 # Demand and weather services
 
-The data and calculations are connected to Demand Explorer through query hooks;
-Overview uses the range-summary service. Application consumers should import the
-adapters from `src/services/index.ts`; they should not import mock generators.
-
-## Interfaces and requests
-
-All methods return promises and accept an optional `AbortSignal`. Cancellation and
-source failures reject the request; they do not silently turn into empty datasets.
+Demand Explorer and Overview cache the API demand and prediction rows by date
+range. The simulation clock is polled independently, and the query hooks project
+the cached rows against the current clock. Server-sent events invalidate the
+data cache so the graphs update in place without resetting filters or selections.
 
 | Service | Method | Result |
 | --- | --- | --- |
 | Zones | `getZones(signal?)` | Locally stored Manhattan `ZoneCollection` |
-| Clock | `getCurrentTime(signal?)` | `{ asOf, timeZone }` |
-| Demand | `getHourlyDemand({ date, zoneId }, signal?)` | Individual `zoneHours` and derived chart `hours`, plus request and clock metadata |
-| Demand | `getSummary({ startDate, endDate }, signal?)` | Range totals, daily totals and evaluations, zone totals/ranking, busiest day, evaluation, and clock metadata |
-| Demand | `getEvaluation({ startDate, endDate }, signal?)` | Evaluation for individual zone-hours in that range and clock metadata |
-| Weather | `getHourlyWeather(date, signal?)` | One shared Manhattan hourly weather series |
+| Clock | `getCurrentTime(signal?)` | `{ asOf, timeZone, running, speed }` |
+| Demand | `fetchDemand(range, signal?)` | Stored demand and forecast revisions for the range |
+| Demand | `demandAt(snapshot, asOf)` | Individual zone-hours visible at the simulation time |
+| Weather | `fetchWeatherForecasts(date, signal?)` | Central Park forecast revisions for the date |
+| Weather | `weatherAt(snapshot, asOf)` | Latest revision available at the simulation time for each hour |
 
-`date`, `startDate`, and `endDate` are strict `YYYY-MM-DD` New York calendar dates.
-Ranges include both endpoints. Reversed ranges, invalid dates, and unknown zone
-IDs reject with an error. `zoneId: null` explicitly selects All Zones, which means
-the same 69 Manhattan zones as the map. A numeric ID selects one of those zones.
+Ranges include both endpoints and use `YYYY-MM-DD` New York calendar dates.
+Charts aggregate the individual zone rows. All Zones chart rows have
+`zoneId: null` and are excluded from evaluation totals.
 
-Demand responses contain full-hour forecasts for every interval, even when actuals
-are unavailable. `zoneHours` contains individual rows for the requested coverage;
-`hours` aggregates those same rows for the chart. On a single-zone request, their
-values match. All Zones chart rows have `zoneId: null` and must not be counted as
-additional observations alongside `zoneHours`.
+## Simulation time and observation availability
 
-```ts
-import { clockService, demandService, weatherService } from '../services'
-import { getCompletedDateRange } from '../lib/time'
-
-const clock = await clockService.getCurrentTime()
-const park = await demandService.getHourlyDemand({ date: '2025-01-15', zoneId: 43 })
-const allZones = await demandService.getHourlyDemand({ date: '2025-01-15', zoneId: null })
-const weather = await weatherService.getHourlyWeather('2025-01-15')
-const overview = await demandService.getSummary(getCompletedDateRange(7, clock.asOf))
-```
-
-## Fixed demo time and observation availability
-
-The default snapshot is January 15, 2025, 12:00 New York time, represented as
-`2025-01-15T17:00:00Z`. There is no timer, advancing replay, or system-clock
-dependency. To change the default, copy `.env.example` to `.env.local`, edit
-`VITE_DEMO_NOW` to an ISO timestamp **including an offset or Z**, and restart Vite.
-This Vite setting is baked into production builds. Invalid timestamps are rejected.
+The backend simulation clock starts paused on January 1, 2025 at 00:00 New
+York time (`2025-01-01T05:00:00Z`). The dashboard reads and controls it through
+`/api/simulation`.
 
 Each observation is a discriminated union:
 
@@ -56,9 +32,9 @@ Each observation is a discriminated union:
 { status: 'unavailable', pickups: null }
 ```
 
-Intervals use `[start, end)`. API demand rows use `is_final` to distinguish
-partial from finalized counts; missing rows remain unavailable, never fabricated
-zero. The frontend displays the stored partial count directly and does not infer
+Intervals use `[start, end)`. When Spark finalizes an observed hour it writes
+a final row for every zone, including zero pickups where applicable. Open hours
+and hours without any final records can still have unavailable rows. The frontend displays the stored partial count directly and does not infer
 or reconstruct its within-hour progress. The simulation clock controls event
 publication upstream. Finalized-hour eligibility and prediction-issuance checks
 against the configured clock remain in place.

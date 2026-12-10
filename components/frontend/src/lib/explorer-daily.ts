@@ -32,12 +32,14 @@ export function getDailyMapMetric(summary: DemandSummary, metric: MapDemandMetri
 export function summarizeDailyWeather(hours: readonly HourlyWeather[], date: string): DailyWeatherSummary | undefined {
   const selected = hours.filter((hour) => hour.interval.date === date)
   if (!selected.length) return undefined
+  const temperature = selected.flatMap(({ temperatureC }) => temperatureC === null ? [] : [temperatureC])
+  const precipitation = selected.flatMap(({ precipitationMm }) => precipitationMm === null ? [] : [precipitationMm])
+  const wind = selected.flatMap(({ windSpeedKmh }) => windSpeedKmh === null ? [] : [windSpeedKmh])
   return {
-    temperatureMinC: Math.min(...selected.map((hour) => hour.temperatureC)),
-    temperatureMaxC: Math.max(...selected.map((hour) => hour.temperatureC)),
-    precipitationMm: selected.reduce((sum, hour) => sum + hour.precipitationMm, 0),
-    meanWindSpeedKmh: selected.reduce((sum, hour) => sum + hour.windSpeedKmh, 0) / selected.length,
-    conditions: [...new Set(selected.map((hour) => hour.condition))],
+    temperatureMinC: temperature.length ? Math.min(...temperature) : null,
+    temperatureMaxC: temperature.length ? Math.max(...temperature) : null,
+    precipitationMm: precipitation.length ? precipitation.reduce((sum, value) => sum + value, 0) : null,
+    meanWindSpeedKmh: wind.length ? wind.reduce((sum, value) => sum + value, 0) / wind.length : null,
     hourCount: selected.length,
     expectedHourCount: getDayIntervals(date).length,
   }

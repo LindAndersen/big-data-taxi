@@ -14,9 +14,11 @@ from predict_pickups import forecast_features, published_models
 
 READY_FORECAST = """
 SELECT forecast.valid_hour, forecast.issued_at, forecast.temperature,
-       forecast.precipitation, forecast.humidity, forecast.wind_speed
+       forecast.precipitation, forecast.humidity, forecast.wind_speed, clock.generation
 FROM public.ml_ready_weather_forecasts AS forecast
+CROSS JOIN public.simulation_clock AS clock
 WHERE forecast.issued_at >= %s
+  AND clock.singleton
   AND forecast.issued_at <= LEAST(forecast.valid_hour, CURRENT_TIMESTAMP)
   AND EXISTS (
     SELECT 1 FROM public.taxi_zones AS zone
@@ -59,7 +61,7 @@ def score_hours(spark, connection, model_root, poll_seconds):
             time.sleep(poll_seconds)
             continue
 
-        valid_hour, issued_at, *_ = forecast
+        valid_hour, issued_at, *weather, generation = forecast
         cutoff, path = next(
             (cutoff, path) for cutoff, path in reversed(versions)
             if cutoff <= issued_at.timestamp()
@@ -72,11 +74,16 @@ def score_hours(spark, connection, model_root, poll_seconds):
             "SELECT zone_id FROM public.taxi_zones ORDER BY zone_id"
         )]
         features = forecast_features(
-            spark, spark.createDataFrame([forecast], FORECAST_SCHEMA), zones,
+            spark, spark.createDataFrame([(valid_hour, issued_at, *weather)], FORECAST_SCHEMA), zones,
             valid_hour, valid_hour + timedelta(hours=1), issued_at, "America/New_York",
         )
         predictions = model.transform(features).select("zone_id", "prediction").collect()
         with connection.transaction(), connection.cursor() as cursor:
+            current = cursor.execute(
+                "SELECT generation FROM public.simulation_clock WHERE singleton FOR SHARE"
+            ).fetchone()
+            if current != (generation,):
+                continue
             cursor.executemany(INSERT_PREDICTION, [
                 (valid_hour, row.zone_id, issued_at, f"through-{cutoff}", row.prediction)
                 for row in predictions

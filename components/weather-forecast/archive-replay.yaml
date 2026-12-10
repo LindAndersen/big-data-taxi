@@ -1,0 +1,70 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: taxi-forecast-replay-state
+  namespace: bd-gr-02
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: taxi-forecast-replay
+  namespace: bd-gr-02
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: taxi-replay
+      securityContext:
+        fsGroup: 10001
+      initContainers:
+        - name: load-archive
+          image: frederiklindandersen/taxi-replay:0.1.0
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              kubectl -n "$POD_NAMESPACE" exec taxi-platform-namenode-0 -- \
+                /opt/hadoop/bin/hdfs dfs -fs "$HDFS_URI" -cat "$FORECAST_ARCHIVE_PATH" \
+                > /archive/forecasts.jsonl
+          envFrom:
+            - configMapRef:
+                name: taxi-platform-pipeline-config
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: FORECAST_ARCHIVE_PATH
+              value: /raw/weather/forecast_archive.jsonl
+          volumeMounts:
+            - name: archive
+              mountPath: /archive
+      containers:
+        - name: replay
+          image: frederiklindandersen/taxi-weather-replay:0.2.0
+          args:
+            - --archive=/archive/forecasts.jsonl
+            - --checkpoint=/state/last-issue.txt
+          envFrom:
+            - configMapRef:
+                name: taxi-platform-pipeline-config
+          env:
+            - name: SIMULATION_CLOCK_URL
+              value: http://taxi-platform-backend:3001/api/simulation
+          volumeMounts:
+            - name: archive
+              mountPath: /archive
+              readOnly: true
+            - name: state
+              mountPath: /state
+      volumes:
+        - name: archive
+          emptyDir: {}
+        - name: state
+          persistentVolumeClaim:
+            claimName: taxi-forecast-replay-state

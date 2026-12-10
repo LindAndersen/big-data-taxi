@@ -1,0 +1,64 @@
+{{- if .Values.liveArchive.enabled }}
+{{- $name := printf "%s-live-archive" .Release.Name }}
+{{- $script := required "archive_to_hdfs.py is missing from the chart" (.Files.Get "files/archive_to_hdfs.py") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-script
+data:
+  archive_to_hdfs.py: |
+{{ $script | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+      annotations:
+        checksum/script: {{ $script | sha256sum | quote }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: archive
+          image: {{ .Values.liveArchive.image | quote }}
+          command:
+            - /opt/spark/bin/spark-submit
+            - --master
+            - local[2]
+            - --conf
+            - spark.jars.ivy=/tmp/.ivy2
+            - --packages
+            - org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.0
+            - /app/archive_to_hdfs.py
+          env:
+            - name: HOME
+              value: /tmp
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-pipeline-config
+          volumeMounts:
+            - name: script
+              mountPath: /app
+              readOnly: true
+          resources:
+            requests:
+              memory: 2Gi
+              ephemeral-storage: 1Gi
+            limits:
+              memory: 2Gi
+              ephemeral-storage: 2Gi
+      volumes:
+        - name: script
+          configMap:
+            name: {{ $name }}-script
+{{- end }}

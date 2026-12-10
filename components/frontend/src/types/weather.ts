@@ -1,29 +1,20 @@
 import type { HourlyInterval } from './time'
 
-export type WeatherCondition = 'clear' | 'cloudy' | 'light-rain' | 'rain' | 'snow'
-
 /** Shared Manhattan conditions, independent of taxi zone selection. */
 export interface HourlyWeather {
   interval: HourlyInterval
-  temperatureC: number
-  precipitationMm: number
-  windSpeedKmh: number
-  condition: WeatherCondition
-}
-
-export interface WeatherResponse {
-  date: string
-  timeZone: 'America/New_York'
-  hours: HourlyWeather[]
+  issuedAt: string
+  temperatureC: number | null
+  precipitationMm: number | null
+  windSpeedKmh: number | null
 }
 
 /** Full-day weather, shared across zones. Coverage remains explicit if hours are missing. */
 export interface DailyWeatherSummary {
-  temperatureMinC: number
-  temperatureMaxC: number
-  precipitationMm: number
-  meanWindSpeedKmh: number
-  conditions: WeatherCondition[]
+  temperatureMinC: number | null
+  temperatureMaxC: number | null
+  precipitationMm: number | null
+  meanWindSpeedKmh: number | null
   hourCount: number
   expectedHourCount: number
 }

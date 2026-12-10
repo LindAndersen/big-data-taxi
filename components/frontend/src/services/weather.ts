@@ -1,44 +1,47 @@
-import { getDayIntervals, TAXI_TIME_ZONE } from '../lib/time'
+import { getDayIntervals } from '../lib/time'
 import type { HourlyWeather } from '../types/weather'
-import type { WeatherService } from './contracts'
 
-interface WeatherObservation {
-  observed_at: string
-  report_type: string
-  temperature_c: number | null
-  precipitation_mm: number | null
-  wind_speed_mps: number | null
-  present_weather: string | null
-  sky_conditions: string | null
+interface WeatherForecast {
+  valid_hour: string
+  issued_at: string
+  temperature: number | null
+  precipitation: number | null
+  wind_speed: number | null
 }
 
-export const weatherService: WeatherService = {
-  async getHourlyWeather(date, signal) {
-    signal?.throwIfAborted()
-    const intervals = getDayIntervals(date)
-    const query = new URLSearchParams({ start: intervals[0].start, end: intervals[intervals.length - 1].end })
-    const response = await fetch(`/api/weather?${query}`, { signal })
-    if (!response.ok) throw new Error(`Weather could not be loaded (${response.status}).`)
-    const observations: WeatherObservation[] = await response.json()
-    signal?.throwIfAborted()
+export async function fetchWeatherForecasts(date: string, signal?: AbortSignal) {
+  const intervals = getDayIntervals(date)
+  const query = new URLSearchParams({ start: intervals[0].start, end: intervals[intervals.length - 1].end })
+  const response = await fetch(`/api/weather/forecasts?${query}`, { signal })
+  if (!response.ok) throw new Error(`Weather forecasts could not be loaded (${response.status}).`)
+  const forecasts: WeatherForecast[] = await response.json()
+  signal?.throwIfAborted()
+  return { intervals, forecasts }
+}
 
-    const hours: HourlyWeather[] = []
-    for (const interval of intervals) {
-      const report = observations.find((row) => row.report_type === 'FM-15'
-        && Date.parse(row.observed_at) >= Date.parse(interval.start)
-        && Date.parse(row.observed_at) < Date.parse(interval.end))
-      // This initial adapter supports the seed's clear-sky reports only.
-      // Missing/incomplete reports stay unavailable; broader NOAA parsing is deferred.
-      if (!report || report.sky_conditions?.trim() !== 'CLR' || report.present_weather
-        || report.temperature_c === null || report.wind_speed_mps === null || report.precipitation_mm !== 0) continue
-      hours.push({
-        interval,
-        temperatureC: report.temperature_c,
-        precipitationMm: report.precipitation_mm,
-        windSpeedKmh: report.wind_speed_mps * 3.6,
-        condition: 'clear',
-      })
-    }
-    return { date, timeZone: TAXI_TIME_ZONE, hours }
-  },
+export function weatherAt(
+  { intervals, forecasts }: Awaited<ReturnType<typeof fetchWeatherForecasts>>,
+  asOf: string,
+): HourlyWeather[] {
+  const cutoff = Date.parse(asOf)
+  const latest = new Map<number, WeatherForecast>()
+  for (const forecast of forecasts) {
+    const target = Date.parse(forecast.valid_hour)
+    const issue = Date.parse(forecast.issued_at)
+    if (issue > cutoff || issue > target) continue
+    const previous = latest.get(target)
+    if (!previous || issue > Date.parse(previous.issued_at)) latest.set(target, forecast)
+  }
+  const hours: HourlyWeather[] = []
+  for (const interval of intervals) {
+    const forecast = latest.get(Date.parse(interval.start))
+    if (forecast) hours.push({
+      interval,
+      issuedAt: forecast.issued_at,
+      temperatureC: forecast.temperature,
+      precipitationMm: forecast.precipitation,
+      windSpeedKmh: forecast.wind_speed,
+    })
+  }
+  return hours
 }

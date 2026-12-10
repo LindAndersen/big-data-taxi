@@ -1,0 +1,63 @@
+{{- if and .Values.ml.enabled .Values.ml.prediction.enabled (eq .Values.ml.prediction.source "open-meteo") }}
+{{- $prediction := .Values.ml.prediction }}
+{{- $name := printf "%s-open-meteo-predict" .Release.Name | trunc 52 | trimSuffix "-" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-script
+data:
+  score_open_meteo.py: |
+{{ required "score_open_meteo.py is missing from the chart" (.Files.Get "files/score_open_meteo.py") | indent 4 }}
+  forecast.py: |
+{{ required "forecast.py is missing from the chart" (.Files.Get "files/forecast.py") | indent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+spec:
+  schedule: {{ $prediction.schedule | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- with .Values.ml.imagePullSecrets }}
+          imagePullSecrets:
+            {{- range . }}
+            - name: {{ . | quote }}
+            {{- end }}
+          {{- end }}
+          containers:
+            - name: scorer
+              image: {{ required "ml.prediction.image must contain the forecast scorer" $prediction.image | quote }}
+              command:
+                - /opt/spark/bin/spark-submit
+                - --master
+                - local[2]
+                - /app/score_open_meteo.py
+              args:
+                - --model-root
+                - {{ printf "%s%s" (include "taxi-platform.hdfsUri" .) .Values.ml.training.modelRoot | quote }}
+              envFrom:
+                - configMapRef:
+                    name: {{ .Release.Name }}-pipeline-config
+                - secretRef:
+                    name: {{ .Release.Name }}-postgresql
+              env:
+                - name: POSTGRES_DB
+                  value: {{ $prediction.database | quote }}
+                - name: PYTHONPATH
+                  value: /app:/opt/taxi-ml
+              volumeMounts:
+                - name: scripts
+                  mountPath: /app
+                  readOnly: true
+          volumes:
+            - name: scripts
+              configMap:
+                name: {{ $name }}-script
+{{- end }}

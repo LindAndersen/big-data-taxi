@@ -1,0 +1,95 @@
+{{- if .Values.noaaReplay.enabled }}
+{{- $replay := .Values.noaaReplay }}
+{{- $name := printf "%s-noaa-replay" .Release.Name }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-script
+data:
+  replay_noaa.py: |
+{{ required "replay_noaa.py is missing from the chart" (.Files.Get "files/replay_noaa.py") | indent 4 }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-state
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $replay.serviceAccountName | quote }}
+      securityContext:
+        fsGroup: 10001
+      initContainers:
+        - name: load-observations
+          image: {{ $replay.loaderImage | quote }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              for year in $NOAA_YEARS; do
+                file="LCD_USW00094728_${year}.csv"
+                kubectl -n "$POD_NAMESPACE" exec "$HDFS_NAMENODE_POD" -- \
+                  /opt/hadoop/bin/hdfs dfs -fs "$HDFS_URI" -cat "$HDFS_RAW_WEATHER_PATH/$file" \
+                  > "/observations/$file"
+              done
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-pipeline-config
+          env:
+            - name: HDFS_NAMENODE_POD
+              value: {{ printf "%s-namenode-0" .Release.Name | quote }}
+            - name: NOAA_YEARS
+              value: {{ required "noaaReplay.years must list at least one year" $replay.years | toStrings | join " " | quote }}
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          volumeMounts:
+            - name: observations
+              mountPath: /observations
+      containers:
+        - name: replay
+          image: {{ $replay.image | quote }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - exec python /scripts/replay_noaa.py --checkpoint=/state/last-observation.txt /observations/*.csv
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-pipeline-config
+          env:
+            - name: SIMULATION_CLOCK_URL
+              value: {{ printf "http://%s-backend:%v/api/simulation" .Release.Name .Values.backend.service.port | quote }}
+            - name: PYTHONPATH
+              value: /app
+          volumeMounts:
+            - name: observations
+              mountPath: /observations
+              readOnly: true
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: state
+              mountPath: /state
+      volumes:
+        - name: observations
+          emptyDir: {}
+        - name: scripts
+          configMap:
+            name: {{ $name }}-script
+        - name: state
+          persistentVolumeClaim:
+            claimName: {{ $name }}-state
+{{- end }}

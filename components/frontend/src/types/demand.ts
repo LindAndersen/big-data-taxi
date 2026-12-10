@@ -18,18 +18,6 @@ export interface ZoneHourlyDemand extends HourlyDemand {
   zoneId: number
 }
 
-export interface HourlyDemandRequest {
-  date: string
-  zoneId: number | null
-}
-
-export interface HourlyDemandResponse extends ClockSnapshot, HourlyDemandRequest {
-  /** Individual rows for the requested zone, or all covered zones when zoneId is null. */
-  zoneHours: ZoneHourlyDemand[]
-  /** Chart series derived from zoneHours; never feed these aggregates into totals. */
-  hours: HourlyDemand[]
-}
-
 export interface ModelEvaluation {
   sampleCount: number
   totalAbsoluteError: number
@@ -58,7 +46,6 @@ export interface DailyDemandTotals extends DemandTotals {
   /** Individual completed zone-hour evaluation for this calendar date. */
   evaluation: ModelEvaluation
 }
-
 export interface ZoneDemandTotals extends DemandTotals {
   zoneId: number
 }
@@ -72,10 +59,5 @@ export interface DemandSummary extends ClockSnapshot {
   zones: ZoneDemandTotals[]
   /** Uses completed actuals; null when there are no eligible observations. */
   busiestDay: { date: string; pickups: number } | null
-  evaluation: ModelEvaluation
-}
-
-export interface EvaluationResponse extends ClockSnapshot {
-  range: DateRange
   evaluation: ModelEvaluation
 }

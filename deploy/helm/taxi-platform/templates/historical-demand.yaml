@@ -1,0 +1,48 @@
+{{- if and .Values.sparkSql.enabled .Values.sparkSql.publishHistoricalDemand }}
+{{- $sql := .Values.sparkSql }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-publish-historical-demand
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "2"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      {{- with $sql.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: publisher
+          image: {{ $sql.image | quote }}
+          command: ["spark-submit"]
+          args:
+            - --master=local[2]
+            - --driver-memory=2g
+            - --packages=org.postgresql:postgresql:42.7.4
+            - /app/publish_historical_demand.py
+            - {{ printf "--features=%s%s" (include "taxi-platform.hdfsUri" .) $sql.outputPath | quote }}
+            - {{ printf "--start-year=%v" $sql.startYear | quote }}
+            - {{ printf "--end-year=%v" $sql.endYear | quote }}
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-pipeline-config
+            - secretRef:
+                name: {{ .Release.Name }}-postgresql
+          env:
+            - name: POSTGRES_DB
+              value: {{ .Values.backend.database | quote }}
+          resources:
+            requests:
+              memory: 3Gi
+            limits:
+              memory: 3Gi
+{{- end }}

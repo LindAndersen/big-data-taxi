@@ -14,6 +14,9 @@ Se [uploadguiden](docs/hdfs-upload/README.md) for:
 helm upgrade --install taxi-platform deploy/helm/taxi-platform
 ```
 
+See the [simulation deployment guide](deploy/simulation.md) for the shared
+clock, archive and taxi replay, and automatic predictions.
+
 ## Deploy Spark SQL feature preparation
 The existing `/processed/features` dataset already contains hourly pickup counts
 and weather features. ML training reads that Parquet snapshot directly.

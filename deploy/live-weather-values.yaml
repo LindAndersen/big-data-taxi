@@ -1,0 +1,10 @@
+liveArchive:
+  enabled: true
+
+noaaReplay:
+  enabled: false
+
+ml:
+  prediction:
+    enabled: true
+    source: open-meteo

@@ -1,0 +1,34 @@
+sparkSql:
+  image: frederiklindandersen/taxi-spark-sql:0.3.1
+  publishHistoricalDemand: true
+  outputPath: /processed/features-metric
+
+ml:
+  image: frederiklindandersen/taxi-ml:0.2.0
+  training:
+    featuresPath: /processed/features-metric
+    suspend: false
+    modelRoot: /models/pickup-regression-metric
+  prediction:
+    enabled: true
+    source: postgres
+    image: frederiklindandersen/taxi-ml:0.2.1
+    database: taxi_demo
+
+liveArchive:
+  enabled: true
+
+noaaReplay:
+  enabled: false
+
+backend:
+  enabled: true
+  image:
+    repository: frederiklindandersen/taxi-backend
+    tag: "0.3.3"
+
+frontend:
+  enabled: true
+  image:
+    repository: frederiklindandersen/taxi-frontend
+    tag: "0.3.3"

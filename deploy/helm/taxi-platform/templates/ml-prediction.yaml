@@ -1,5 +1,9 @@
 {{- if and .Values.ml.enabled .Values.ml.prediction.enabled }}
 {{- $prediction := .Values.ml.prediction }}
+{{- if not (has $prediction.source (list "postgres" "open-meteo")) }}
+{{- fail "ml.prediction.source must be postgres or open-meteo" }}
+{{- end }}
+{{- if eq $prediction.source "postgres" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -43,4 +47,5 @@ spec:
           env:
             - name: POSTGRES_DB
               value: {{ $prediction.database | quote }}
+{{- end }}
 {{- end }}

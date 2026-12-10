@@ -1,13 +1,18 @@
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import { getHourlyDemand } from './demand.js'
-import { getWeatherObservations } from './weather.js'
+import { getWeatherForecasts, getWeatherObservations } from './weather.js'
 import { getPredictions } from './predictions.js'
 import { validateRange, validateZoneId } from './validation.js'
 import { pool } from './db.js'
 import { listenForUpdates, stopEvents, subscribeToEvents } from './events.js'
+import { getSimulation, resetSimulation, updateSimulation } from './simulation.js'
 
 const app = express()
+
+app.get('/api/simulation', getSimulation)
+app.patch('/api/simulation', express.json({ limit: '1kb' }), updateSimulation)
+app.post('/api/simulation/reset', express.json({ limit: '1kb' }), resetSimulation)
 
 app.get('/api/events', subscribeToEvents)
 void listenForUpdates()
@@ -61,6 +66,12 @@ app.get('/api/weather', async (req, res) => {
   const parameters = readQueryParameters(req, res)
   if (!parameters) return
   res.json(await getWeatherObservations(parameters.start, parameters.end))
+})
+
+app.get('/api/weather/forecasts', async (req, res) => {
+  const parameters = readQueryParameters(req, res)
+  if (!parameters) return
+  res.json(await getWeatherForecasts(parameters.start, parameters.end))
 })
 
 app.get('/api/predictions', async (req, res) => {

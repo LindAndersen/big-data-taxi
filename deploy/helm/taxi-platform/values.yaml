@@ -11,7 +11,6 @@ pipeline:
     weatherTopic: weather-events
   postgresql:
     taxiTable: live_taxi
-    weatherTable: weather_forecasts
 
 spark:
   rbac:
@@ -20,7 +19,8 @@ spark:
 
 sparkSql:
   enabled: true
-  image: frederiklindandersen/taxi-spark-sql:0.1.0
+  publishHistoricalDemand: false
+  image: frederiklindandersen/taxi-spark-sql:0.3.0
   imagePullSecrets: []
   startYear: 2017
   endYear: 2024
@@ -29,7 +29,7 @@ sparkSql:
 
 ml:
   enabled: true
-  image: "frederiklindandersen/taxi-ml:0.1.0"
+  image: "frederiklindandersen/taxi-ml:0.2.0"
   imagePullSecrets: []
   # Existing service account in bd-gr-02. Clear to use the chart-created account.
   serviceAccountName: bd-gr-02-sa
@@ -44,8 +44,21 @@ ml:
     validationHours: 24
   prediction:
     enabled: false
-    image: ""
+    source: postgres
+    schedule: "0 * * * *"
+    image: frederiklindandersen/taxi-ml:0.2.1
     database: taxi_demo
+
+liveArchive:
+  enabled: false
+  image: frederiklindandersen/taxi-streaming:0.1.0
+
+noaaReplay:
+  enabled: false
+  serviceAccountName: taxi-replay
+  loaderImage: frederiklindandersen/taxi-replay:0.1.0
+  image: frederiklindandersen/taxi-weather-replay:0.1.0
+  years: [2025, 2026]
 
 hdfs:
   image: apache/hadoop:3.4.1
@@ -63,8 +76,8 @@ backend:
   enabled: true
   replicas: 1
   image:
-    repository: mikkel1510/taxi-backend
-    tag: "v2"
+    repository: frederiklindandersen/taxi-backend
+    tag: "0.3.3"
     pullPolicy: IfNotPresent
   database: taxi_demo
   service:
@@ -75,8 +88,8 @@ frontend:
   replicas: 1
 
   image: 
-    repository: mikkel1510/taxi-frontend
-    tag: "v2"
+    repository: frederiklindandersen/taxi-frontend
+    tag: "0.3.3"
     pullPolicy: IfNotPresent
 
   service:

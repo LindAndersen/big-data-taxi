@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: taxi-continuous-state
+  name: taxi-continuous-state-simulation
 spec:
   accessModes: [ReadWriteOnce]
   resources:
@@ -22,7 +22,10 @@ spec:
         fsGroup: 10001
       containers:
         - name: producer
-          image: emilslotsvang/taxi-continuous:0.1.0
+          image: frederiklindandersen/taxi-continuous:0.3.0
+          env:
+            - name: SIMULATION_CLOCK_URL
+              value: http://taxi-platform-backend:3001/api/simulation
           envFrom:
             - configMapRef:
                 name: taxi-platform-pipeline-config
@@ -32,4 +35,4 @@ spec:
       volumes:
         - name: state
           persistentVolumeClaim:
-            claimName: taxi-continuous-state
+            claimName: taxi-continuous-state-simulation

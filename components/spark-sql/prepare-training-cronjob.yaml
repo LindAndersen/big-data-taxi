@@ -1,4 +1,4 @@
-# Recurring job: new live observations in Postgres -> appended to /processed/features.
+# Recurring job: new live observations in Postgres -> appended to the trainer's feature path.
 #
 # Runs prepare_training_observations.py (+ the shared features.py) in the public Apache Spark
 # image, mounted from the same ConfigMap as build-features-job.yaml:
@@ -54,7 +54,7 @@ spec:
                     name: taxi-platform-postgresql
               args:
                 - --zones=$(HDFS_URI)/historical/reference/taxi_zone_lookup.csv
-                - --out=$(HDFS_URI)$(HDFS_PROCESSED_PATH)/features
+                - --out=$(HDFS_URI)$(HDFS_ML_FEATURES_PATH)
               volumeMounts:
                 - name: script
                   mountPath: /app

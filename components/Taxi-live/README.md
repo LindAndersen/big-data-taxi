@@ -73,21 +73,17 @@ Hver linje indeholder én hændelse for en taxiafhentning. Hændelsens ID bestå
 ```
 ## Sammenhængende afspilning fra januar 2025
 
-Jobbet `taxi-continuous` bruger den eksisterende servicekonto `taxi-replay`, platformens ConfigMap og en separat persistent volume til hastighed og fremskridt. Ved første start er hastigheden 1×. Jobbet gennemgår de sammenhængende månedsfiler, der findes i HDFS ved opstart. Et hul før en senere måned giver en fejl. Efter sidste måned afslutter jobbet.
+Jobbet `taxi-continuous` bruger den eksisterende servicekonto `taxi-replay`, platformens ConfigMap og en separat persistent volume til fremskridt. Jobbet gennemgår de sammenhængende månedsfiler, der findes i HDFS ved opstart. Et hul før en senere måned giver en fejl. Efter sidste måned afslutter jobbet.
 
-Byg og publicer imaget fra projektets rodmappe. Start derefter jobbet, når beskederne skal sendes til det konfigurerede taxiemne:
+Byg og publicer imaget med et nyt tag fra projektets rodmappe. Opdatér image-tagget i manifestet før du starter jobbet.
 
 ```powershell
-docker build -f components/Taxi-live/continuous.Dockerfile -t emilslotsvang/taxi-continuous:0.1.0 components/Taxi-live
-docker push emilslotsvang/taxi-continuous:0.1.0
+docker buildx build --platform linux/amd64 --push -f components/Taxi-live/continuous.Dockerfile -t frederiklindandersen/taxi-continuous:0.2.0 components/Taxi-live
 kubectl -n bd-gr-02 apply -f components/Taxi-live/pod/continuous.yaml
 ```
 
-Ændr hastigheden under kørslen. Podden læser ændringen inden for cirka ét sekund under afspilningen:
+Med `SIMULATION_CLOCK_URL` læser producenten det fælles ur fra backendens
+`/api/simulation`. Start, pause og hastighed styres fra dashboardet. Uden
+den indstilling kan en selvstændig afspilning stadig bruge `--set-speed`.
 
-```powershell
-kubectl -n bd-gr-02 exec job/taxi-continuous -- python /app/continuous.py --set-speed 60
-kubectl -n bd-gr-02 exec job/taxi-continuous -- python /app/continuous.py --set-speed 1
-```
-
-Efter Kafka har bekræftet en gruppe beskeder, gemmes seneste måned, afhentningstid og rækkenummer. Ved podgenstart fortsætter jobbet fra dette punkt. Et nedbrud mellem publicering og lagring kan gentage beskeder; forbrugere kan genkende dem på `event_id`. Behold PVC'en `taxi-continuous-state` ved genstart. Den gemmer også den senest valgte hastighed.
+Efter Kafka har bekræftet en gruppe beskeder, gemmes seneste måned, afhentningstid og rækkenummer. Ved podgenstart fortsætter jobbet fra dette punkt. Et nedbrud mellem publicering og lagring kan gentage beskeder; forbrugere kan genkende dem på `event_id`. Behold PVC'en `taxi-continuous-state-simulation` ved genstart.

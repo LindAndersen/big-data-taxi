@@ -1,5 +1,4 @@
-# Runs stream_to_postgres.py in the cluster, the same way as the Spark SQL job:
-# public Spark image, script mounted from a ConfigMap, Spark in local mode in one pod.
+# Runs the packaged stream_to_postgres.py in Spark local mode in one pod.
 # Settings come from the chart's pipeline ConfigMap and Postgres Secret, plus the env below.
 apiVersion: apps/v1
 kind: Deployment
@@ -17,30 +16,25 @@ spec:
     spec:
       containers:
         - name: live-streaming
-          image: apache/spark:4.0.0-python3
+          image: frederiklindandersen/taxi-streaming:0.1.3
           command:
             - /opt/spark/bin/spark-submit
             - --conf=spark.jars.ivy=/tmp/.ivy2
             - --conf=spark.driver.extraJavaOptions=-Duser.timezone=UTC
             - --packages=org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.0,org.postgresql:postgresql:42.7.4
-            - /app/stream_to_postgres.py
+            - /opt/taxi-streaming/stream_to_postgres.py
           env:
             - { name: HOME, value: /tmp }
             # The backend's database (database/schema.sql), not the chart's default "taxi"
             - { name: POSTGRES_DB, value: taxi_demo }
-            - { name: CHECKPOINT_DIR, value: "hdfs://taxi-platform-namenode:8020/checkpoints/hourly-demand" }
-            # Only used on the very first start: skip the test replays at the start of the
-            # topic and begin where the continuous replay (from 2025-01-01) starts.
-            - { name: STARTING_OFFSETS, value: '{"taxi-events":{"0":19279}}' }
+            - { name: CHECKPOINT_DIR, value: "hdfs://taxi-platform-namenode:8020/checkpoints/hourly-demand-simulation" }
+            # First start of the clean simulation, after stopping the old producers.
+            - { name: STARTING_OFFSETS, value: '{"taxi-events":{"0":288487}}' }
+            - { name: WEATHER_STARTING_OFFSETS, value: '{"weather-events":{"0":1368}}' }
           envFrom:
             - configMapRef: { name: taxi-platform-pipeline-config }
             - secretRef: { name: taxi-platform-postgresql }
-          volumeMounts:
-            - { name: script, mountPath: /app }
           resources:
             # ephemeral-storage: if we use too much disk only our pod is evicted, not the shared node
             requests: { memory: 2Gi, ephemeral-storage: 1Gi }
             limits: { memory: 2Gi, ephemeral-storage: 2Gi }
-      volumes:
-        - name: script
-          configMap: { name: live-streaming-script }

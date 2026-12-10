@@ -135,11 +135,27 @@ def postgres_connection():
     return url, props
 
 
+def postgres_connect(spark, url, props):
+    """Open a raw JDBC connection on the driver.
+
+    Class.forName and DriverManager are caller-sensitive: called through py4j they
+    use the system classloader, which cannot see jars added with --packages. py4j
+    resolves `jvm.<class>` with the thread context classloader, which can, so build
+    the driver directly and skip DriverManager."""
+    jvm = spark.sparkContext._jvm
+    driver = jvm.org.postgresql.Driver()
+    info = jvm.java.util.Properties()
+    info.setProperty("user", props["user"])
+    info.setProperty("password", props["password"])
+    conn = driver.connect(url, info)
+    if conn is None:
+        raise RuntimeError(f"PostgreSQL driver rejected URL {url}")
+    return conn
+
+
 def postgres_execute(spark, url, props, sql):
     """Run one SQL statement (e.g. DELETE) in Postgres; returns the affected row count."""
-    jvm = spark.sparkContext._jvm
-    jvm.java.lang.Class.forName(props["driver"])
-    conn = jvm.java.sql.DriverManager.getConnection(url, props["user"], props["password"])
+    conn = postgres_connect(spark, url, props)
     try:
         return conn.createStatement().executeUpdate(sql)
     finally:

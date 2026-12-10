@@ -31,6 +31,28 @@ export async function getWeatherObservations(start: string, end: string): Promis
   return result.rows.map(toWeatherObservation)
 }
 
+interface WeatherForecastRow {
+  valid_hour: Date
+  issued_at: Date
+  temperature: number | null
+  precipitation: number | null
+  wind_speed: number | null
+}
+
+export async function getWeatherForecasts(start: string, end: string) {
+  validateRange(start, end)
+  const result = await pool.query<WeatherForecastRow>(
+    `SELECT valid_hour, issued_at, temperature, precipitation, wind_speed
+     FROM public.ml_ready_weather_forecasts
+     WHERE valid_hour >= $1 AND valid_hour < $2 AND issued_at <= valid_hour
+     ORDER BY valid_hour, issued_at`,
+    [start, end],
+  )
+  return result.rows.map((row) => ({
+    ...row, valid_hour: row.valid_hour.toISOString(), issued_at: row.issued_at.toISOString(),
+  }))
+}
+
 export async function insertWeatherObservation(observation: WeatherObservation): Promise<WeatherObservation> {
   parseTimestamp(observation.observed_at)
   const result = await pool.query<WeatherRow>(

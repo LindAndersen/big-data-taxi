@@ -1,6 +1,7 @@
 import { BarChart3, ChevronRight, MapPinned, MoveUpRight, CarTaxiFront } from 'lucide-react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import { cn } from '../lib/utils'
+import { SimulationControls } from './simulation-controls'
 
 /** Shared responsive navigation; pages own their independent filter state. */
 export function AppLayout() {
@@ -13,6 +14,7 @@ export function AppLayout() {
         <nav aria-label="Main navigation" className="flex gap-2 px-4 pb-4 lg:flex-col">
           {[{ to: '/explorer', label: 'Demand Explorer', Icon: MapPinned }, { to: '/overview', label: 'Overview', Icon: BarChart3 }].map(({ to, label, Icon }) => <NavLink key={to} to={to} className={({ isActive }) => cn('flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium transition-colors', isActive ? 'bg-taxi-yellow text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}><Icon className="size-4" />{label}</NavLink>)}
         </nav>
+        <SimulationControls />
         <div className="mt-auto hidden p-5 lg:block"><div className="rounded-lg border border-border bg-muted/60 p-3"><div className="flex items-center justify-between text-xs font-semibold">Manhattan, New York<MoveUpRight className="size-3 text-muted-foreground" /></div><p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">University Big Data project<br />Frontend development preview</p></div><p className="mt-4 text-[10px] text-muted-foreground">America/New_York</p></div>
       </aside>
       <div className="min-w-0">

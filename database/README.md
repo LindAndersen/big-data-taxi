@@ -17,9 +17,24 @@ kubectl -n bd-gr-02 exec -i taxi-platform-postgresql-0 -- sh -c \
   < database/schema.sql
 ```
 
+## Apply the forecast schema
+
+Run this on new and existing `taxi_demo` databases before starting the forecast
+consumer, prediction scorer, or recurring feature preparation. It is safe to rerun.
+
+```sh
+kubectl -n bd-gr-02 exec -i taxi-platform-postgresql-0 -- sh -c \
+  'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d taxi_demo --set=ON_ERROR_STOP=on -f -' \
+  < database/forecast_schema.sql
+```
+
+`ml_ready_weather_forecasts` stores one revision per UTC target hour and issue
+time. It uses Celsius, millimeters, percent humidity, and km/h, matching the
+current training feature definitions.
+
 ## Apply change notifications
 
-After the schema exists, run from the repository root.
+After both `schema.sql` and `forecast_schema.sql` are applied, run from the repository root.
 
 ```sh
 kubectl -n bd-gr-02 exec -i taxi-platform-postgresql-0 -- sh -c \
@@ -27,8 +42,15 @@ kubectl -n bd-gr-02 exec -i taxi-platform-postgresql-0 -- sh -c \
   < database/notifications.sql
 ```
 
-The three AFTER-statement triggers send `demand`, `predictions`, or `weather` to
+The AFTER-statement triggers send `demand`, `predictions`, or `weather` to
 `taxi_updates` as `{"type":"demand"}` (with the corresponding type). 
+
+## Apply the taxi stream accumulator
+
+Before deploying the taxi stream, apply `database/taxi_stream.sql` to
+`taxi_demo` using the same `psql` command as the forecast schema. It adds
+the PostgreSQL function that applies a taxi microbatch, advances the
+event-time watermark, and records the last committed batch.
 
 ## Inspect notifications manually
 

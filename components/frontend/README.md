@@ -9,15 +9,14 @@ In another terminal, from the repository root:
 ```sh
 cd components/frontend
 npm ci
-cp -n .env.example .env.local # if you have set a custom timestamp
 npm run dev
 ```
 
 Open the Vite URL at `/explorer` or `/overview`. Vite forwards `/api` requests to
 the local backend on port 3001; only the backend connects to PostgreSQL.
 
-`VITE_DEMO_NOW` in `.env.local` sets the fixed clock. Its default matches the seed:
-January 15, 2025 at noon New York. Restart Vite after changing it.
+The Simulation controls use the backend clock. Apply the
+[clock migration](../backend/README.md#shared-simulation-clock) when setting up the backend.
 
 ## Port-forward the deployed frontend
 

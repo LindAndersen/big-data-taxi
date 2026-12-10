@@ -1,4 +1,4 @@
--- Apply after schema.sql. Safe to rerun on the project's PostgreSQL 17 server.
+-- Apply after schema.sql and forecast_schema.sql. Safe to rerun on PostgreSQL 17.
 BEGIN;
 
 CREATE OR REPLACE FUNCTION notify_taxi_update()
@@ -23,6 +23,11 @@ EXECUTE FUNCTION notify_taxi_update('predictions');
 
 CREATE OR REPLACE TRIGGER weather_observations_notify
 AFTER INSERT OR UPDATE OR DELETE ON weather_observations
+FOR EACH STATEMENT
+EXECUTE FUNCTION notify_taxi_update('weather');
+
+CREATE OR REPLACE TRIGGER weather_forecasts_notify
+AFTER INSERT OR UPDATE OR DELETE ON public.ml_ready_weather_forecasts
 FOR EACH STATEMENT
 EXECUTE FUNCTION notify_taxi_update('weather');
 

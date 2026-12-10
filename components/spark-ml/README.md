@@ -133,10 +133,10 @@ hours. It inserts all the estimates for a revision in one transaction into
 `public.demand_predictions`. A retry leaves existing estimates intact.
 A newer issue time creates a new revision for the same target hour.
 
-The forecast pipeline must expose a table or view named
-`public.ml_ready_weather_forecasts` in the same database. It must return
-one immutable, ready Central Park forecast per pair of timestamps, with
-these columns.
+Apply [the forecast schema](../../database/README.md#apply-the-forecast-schema)
+and deploy [the forecast stream](../live-streaming/README.md) to populate
+`public.ml_ready_weather_forecasts`. Each row is an immutable Central Park
+forecast for a target hour and issue time.
 
 | Columns | Contract |
 |---|---|
@@ -151,9 +151,9 @@ revisions issued after the target hour starts or before the earliest
 available model's training cutoff. `hourly_demand.is_final` can be used
 separately to evaluate predictions when actuals are available.
 
-After the forecast relation is available, build and push the updated ML
-image using a new tag. Set `ml.prediction.enabled=true` and
-`ml.prediction.image` to that image when upgrading the chart.
+After the forecast relation is available, set `ml.prediction.enabled=true`
+when upgrading the chart. The scorer uses `frederiklindandersen/taxi-ml:0.2.0`
+by default. Set `ml.prediction.image` when publishing a newer tag.
 `ml.prediction.database` defaults to `taxi_demo`. The scorer uses the
 platform's PostgreSQL connection configuration and credentials.
 
