@@ -25,10 +25,10 @@ backend:
   enabled: true
   image:
     repository: frederiklindandersen/taxi-backend
-    tag: "0.3.3"
+    tag: "0.3.4"
 
 frontend:
   enabled: true
   image:
     repository: frederiklindandersen/taxi-frontend
-    tag: "0.3.3"
+    tag: "0.3.4"

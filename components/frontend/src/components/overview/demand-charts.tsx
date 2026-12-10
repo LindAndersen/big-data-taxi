@@ -23,8 +23,8 @@ export function DemandTrend({ summary }: { summary: DemandSummary }) {
         return [Math.max(0, Math.floor(minimum - padding)), Math.ceil(maximum + padding)]
       }} tickFormatter={(value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 0 })} tick={{ fontSize: 10 }} tickLine={false} axisLine={false} />
       <Tooltip labelFormatter={(date) => String(date)} formatter={(value, name) => [Number(value).toLocaleString('en-US'), name]} />
-      <Line name={hasCompletePredictions(summary.totals) ? 'Full-day predicted' : 'Available predicted'} dataKey="predicted" stroke="#1b7b69" strokeWidth={2.5} dot={data.length === 1} connectNulls={false} isAnimationActive={false} />
-      <Line name="Completed-day observed" dataKey="actual" stroke="#f28b38" strokeWidth={2.5} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />
+      <Line name={hasCompletePredictions(summary.totals) ? 'Full-day predicted' : 'Available predicted'} type="monotone" dataKey="predicted" stroke="#1b7b69" strokeWidth={2.5} dot={data.length === 1} connectNulls={false} isAnimationActive={false} />
+      <Line name="Completed-day observed" type="monotone" dataKey="actual" stroke="#f28b38" strokeWidth={2.5} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />
       <Line name="Observed so far (incomplete day)" dataKey="partial" stroke="#f28b38" dot={{ r: 4, strokeWidth: 2, fill: '#fff' }} connectNulls={false} isAnimationActive={false} />
     </LineChart></ResponsiveContainer></div>
     <p className="mt-3 text-[10px] text-muted-foreground">Y-axis auto-scales to visible values. Incomplete observed days are separate hollow points, not full-day actuals.</p>

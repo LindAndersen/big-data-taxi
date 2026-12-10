@@ -32,11 +32,8 @@ export function HourlyChart({ hours, selectedStart, asOf, zoneName, onSelectHour
         ? hour.observation.pickups : null,
     }
   })
-  const data = bands.flatMap((band, index) => [
-    { x: index, predicted: band.predicted, actual: band.actual },
-    { x: index + 1, predicted: band.predicted, actual: band.actual },
-  ])
-  const partialData = bands.map((band, index) => ({ x: index + 0.5, active: band.active, finalizing: band.finalizing }))
+  // One point per hour at the band center, joined by a monotone curve: smooth without overshooting.
+  const data = bands.map((band, index) => ({ x: index + 0.5, ...band }))
 
   function navigateHour(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const target = event.key === 'ArrowRight' ? Math.min(hours.length - 1, index + 1)
@@ -66,10 +63,10 @@ export function HourlyChart({ hours, selectedStart, asOf, zoneName, onSelectHour
               <CartesianGrid vertical={false} stroke="#e6ece8" strokeDasharray="3 3" />
               <XAxis type="number" dataKey="x" domain={[0, hours.length]} ticks={hours.map((_, index) => index)} tickFormatter={(x: number) => bands[x]?.tick ?? ''} interval={0} tick={{ fontSize: 9, fill: '#738078' }} tickLine={false} axisLine={false} height={28} />
               <YAxis width={44} allowDecimals={false} tick={{ fontSize: 10, fill: '#738078' }} tickFormatter={(value: number) => Intl.NumberFormat('en-US', { notation: 'compact' }).format(value)} tickLine={false} axisLine={false} />
-              <Line type="linear" dataKey="predicted" stroke="#1b7b69" strokeWidth={2.5} dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />
-              <Line type="linear" dataKey="actual" stroke="#f28b38" strokeWidth={2.5} dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />
-              <Line data={partialData} dataKey="active" stroke="none" dot={{ r: 4, stroke: '#f28b38', strokeWidth: 2, fill: '#ffffff' }} activeDot={false} isAnimationActive={false} />
-              <Line data={partialData} dataKey="finalizing" stroke="none" dot={{ r: 3, stroke: 'none', fill: '#94a3b8' }} activeDot={false} isAnimationActive={false} />
+              <Line type="monotone" dataKey="predicted" stroke="#1b7b69" strokeWidth={2.5} dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />
+              <Line type="monotone" dataKey="actual" stroke="#f28b38" strokeWidth={2.5} dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />
+              <Line dataKey="active" stroke="none" dot={{ r: 4, stroke: '#f28b38', strokeWidth: 2, fill: '#ffffff' }} activeDot={false} isAnimationActive={false} />
+              <Line dataKey="finalizing" stroke="none" dot={{ r: 3, stroke: 'none', fill: '#94a3b8' }} activeDot={false} isAnimationActive={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>
