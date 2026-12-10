@@ -246,7 +246,8 @@ the GET endpoint as `SIMULATION_CLOCK_URL`, and publishing new image tags.
 ## Frontend (`components/frontend`)
 
 Image `frederiklindandersen/taxi-frontend`: `0.3.3` [e501999], then `0.3.4`
-[11677eb]. Everything not tagged [11677eb] is from [e501999].
+[11677eb], then `0.3.5` (date-panel text fix). Everything not tagged [11677eb]
+is from [e501999].
 
 ### Data loading and the clock
 
@@ -774,11 +775,11 @@ ml:         image taxi-ml:0.2.4
 liveArchive: enabled
 noaaReplay:  disabled
 backend:    taxi-backend:0.3.3
-frontend:   taxi-frontend:0.3.4
+frontend:   taxi-frontend:0.3.5
 ```
 
 Image tag history in this file: spark-sql `0.3.0` → `0.3.1`; frontend
-`0.3.3` → `0.3.4` [11677eb]; backend briefly `0.3.4` [11677eb], then back to
+`0.3.3` → `0.3.4` [11677eb] → `0.3.5`; backend briefly `0.3.4` [11677eb], then back to
 `0.3.3` [b6816ee]; prediction `0.2.1` → `0.2.2` [07e7d65] → `0.2.4`
 [8f606d4]; training `0.2.0` → `0.2.4` [8f606d4].
 
@@ -808,7 +809,7 @@ for `linux/amd64`.
 
 | Image | Tag in use | Built from | Used by |
 |---|---|---|---|
-| `taxi-frontend` | 0.3.4 | `components/frontend` | Helm frontend |
+| `taxi-frontend` | 0.3.5 | `components/frontend` | Helm frontend |
 | `taxi-backend` | 0.3.3 | `components/backend` | Helm backend |
 | `taxi-continuous` | 0.3.0 | `components/Taxi-live/continuous.Dockerfile` | Job `taxi-continuous` |
 | `taxi-weather-replay` | 0.2.0 | `components/weather-forecast/Archive.Dockerfile` | Job `taxi-forecast-replay` |
@@ -896,6 +897,7 @@ Namespace `bd-gr-02`, kube context `bd-gr-02-context`. Times are local (CET).
 | 18 | 15:22 | Re-deployed with the corrected backend tag, so the release matches the repo |
 | 19 | 15:32 | Batch scorer `taxi-ml:0.2.2` |
 | 20 | 16:03 | `taxi-ml:0.2.4` for training and scoring |
+| 21 | later | `taxi-frontend:0.3.5` with the corrected date-panel text |
 
 Other operations, in order:
 
@@ -996,9 +998,8 @@ Other operations, in order:
   - Out-of-date documentation and UI text:
     - The frontend date panel said "Future intervals show predictions only for
       the fixed demo snapshot". It now says "Future intervals show the latest
-      predictions issued by the simulation time" (`date-controls.tsx`). This
-      reaches the cluster with the next frontend image; `0.3.4` still shows
-      the old text.
+      predictions issued by the simulation time" (`date-controls.tsx`).
+      Deployed in `taxi-frontend:0.3.5` (Helm revision 21).
     - `components/frontend/docs/data-services.md`: the clock contract
       includes `generation`; hours are finalized by PostgreSQL
       (`apply_taxi_pickup_batch`), not Spark; the mock clock row says it is
