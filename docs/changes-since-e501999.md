@@ -280,6 +280,35 @@ With Kafka 3.9.1 and PostgreSQL 17 in Docker, all `database/*.sql` applied:
   2025 partition and a 2025 model, kept the 2024 model, and rebuilt the hour.
 - `test_continuous.py` passes; the chart renders with `helm template`.
 
+### Deployed on the cluster (2026-12-16)
+
+1. Checked that the prediction pod reaches `previous-runs-api.open-meteo.com`.
+2. Applied `database/weather_stream.sql` to `taxi_demo`.
+3. Deleted the Jobs `taxi-continuous` (JSON producer) and `taxi-forecast-replay`. The
+   replay pod had already exited on node `leftover`, which never confirmed the deletion;
+   its record was force-removed. Its PVC `taxi-forecast-replay-state` is left in place
+   (unused).
+4. Helm revision 22 failed: an earlier `kubectl set image` owned the backend image field.
+   Revision 23 (`--force-conflicts`) deployed: backend `0.4.0`, prediction `taxi-ml:0.3.0`,
+   NOAA replay Job, ConfigMap `taxi-platform-avro-schemas`, CronJob
+   `taxi-platform-ml-training-prep`.
+5. Applied `live-streaming-deployment.yaml` (`taxi-streaming:0.2.0`) and
+   `pod/continuous.yaml` (`taxi-continuous:0.4.0`).
+6. Reset to generation 7: the prediction service stored the 679 forecasts known at
+   2025-01-01 00:00 New York and began scoring them.
+7. Ran the clock at 60× for 3 simulated hours. On the cluster: the first two hours were
+   final for all 69 zones with 6,560 and 7,384 pickups (the same as the TLC file), NOAA
+   hours closed in `weather_hourly_observations`, 7 forecasts were added per simulated
+   hour, and the stream logged no errors.
+8. Reset again to generation 8 (paused at 2025-01-01 00:00 New York, 679 forecasts
+   stored), so the run can be started from the dashboard.
+9. Ran the training-prep CronJob once by hand: no closed simulated hours yet, so nothing
+   to do; it recorded generation 8 in `_live_generation` and kept both 2024 models.
+
+Images now deployed: `taxi-backend:0.4.0`, `taxi-frontend:0.3.5`, `taxi-ml:0.3.0`,
+`taxi-spark-sql:0.4.0`, `taxi-streaming:0.2.0` (stream; the archive still runs `0.1.0`),
+`taxi-continuous:0.4.0`, `taxi-weather-replay:0.3.0`.
+
 ## Database (`database/`)
 
 All database changes are in [e501999]. Every file can be re-run safely
@@ -1149,11 +1178,8 @@ Other operations, in order:
 - **Spark jobs log a `configmaps is forbidden` error at shutdown.** The
   service account can't delete Spark's executor ConfigMaps. The jobs still
   complete.
-- **The hourly training CronJob only logs "Waiting for more completed hours".**
-  `/processed/features-metric` isn't extended with simulation data, so no
-  newer model is trained. The recurring PostgreSQL → HDFS preparation job
-  (`components/spark-sql/prepare-training-cronjob.yaml`) that would feed it
-  isn't deployed.
+- **Resolved:** the hourly training CronJob only logged "Waiting for more completed hours"
+  because nothing extended the feature table; `taxi-platform-ml-training-prep` now does.
 - **The model is barely better than its baseline.** Weather forecasts add
   little on top of the zone × weekday × hour pattern. Possible next steps:
   recent-demand (lag) features, or a model per zone group.
