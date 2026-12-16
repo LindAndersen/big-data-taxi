@@ -136,6 +136,8 @@ def main():
         if a.preview:
             replay(a, path, sys.stdout)
             return
+        raise SystemExit("The taxi topic carries Avro events published on the simulation clock; "
+                         "use --preview here and continuous.py to publish.")
         topic = subprocess.check_output(kubectl + ["get", "configmap",
             f"{a.release}-pipeline-config", "-o", "jsonpath={.data.KAFKA_TAXI_TOPIC}"],
             text=True).strip()

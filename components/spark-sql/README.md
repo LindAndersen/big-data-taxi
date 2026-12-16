@@ -6,7 +6,7 @@ One-time batch job (`build_features.py`) that turns the historical data into
 
 Both outputs are built from the same cleaned hourly counts and weather, so they always agree.
 The feature logic is in `features.py`, shared with the recurring job that adds new
-(2025+) observations from Postgres to the training table.
+(2025+) simulated hours with observed weather from Postgres to the training table.
 
 **In:**  `/historical/taxi` (monthly Yellow Taxi parquet), `/historical/weather` (NOAA LCD CSV per year),
 `/historical/reference/taxi_zone_lookup.csv`
@@ -75,7 +75,7 @@ From the repository root, publish the image tag configured in the chart's
 
 ```sh
 docker buildx build --platform linux/amd64 --push \
-  -t frederiklindandersen/taxi-spark-sql:0.3.1 components/spark-sql
+  -t frederiklindandersen/taxi-spark-sql:0.4.0 components/spark-sql
 helm upgrade --install taxi-platform deploy/helm/taxi-platform
 ```
 
@@ -93,7 +93,6 @@ image and mounts the scripts from a ConfigMap (re-create it whenever a script ch
 ```console
 kubectl -n bd-gr-02 create configmap build-features-script \
     --from-file=build_features.py=build_features.py --from-file=features.py=features.py \
-    --from-file=prepare_training_observations.py=prepare_training_observations.py \
     --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f build-features-job.yaml
 kubectl -n bd-gr-02 logs -f job/build-features
@@ -107,29 +106,35 @@ local mode inside one pod. The standalone job overwrites its output path.
 
 ## Recurring job: new observations for retraining
 
-`prepare_training_observations.py` adds the hours observed since the last run to
-`/processed/features`, so the MLlib job retrains on history + new data. Run it shortly before
-each training run (`prepare-training-cronjob.yaml`, starts suspended).
+`prepare_training_observations.py` adds the simulated hours observed since the last run to
+the training feature table, so the MLlib job retrains on history + new data. The Helm chart
+runs it as the CronJob `taxi-platform-ml-training-prep` (`ml.trainingPrep`, at :50 every
+hour, ten minutes before training) with this component's image, on the table and model
+root the training job uses (`/processed/features-metric` and
+`/models/pickup-regression-metric` in the simulation profile).
 
-**In:** Postgres `hourly_demand` (final hours only) and `ml_ready_weather_forecasts` (the
-forecasts the ML scorer predicts from, already in the training units), read over JDBC with a
-query so Postgres only returns the new hours. Times are converted from timestamptz to New York
-clock time in the query.
-**Out:** appended to `/processed/features`, same schema and same feature logic (`features.py`).
+**In:** Postgres `hourly_demand` (final hours only) and `weather_hourly_observations`
+(observed NOAA weather per closed hour, written by the weather stream, already in the
+training units), read over JDBC with a query so Postgres only returns the new hours. Times
+are converted from timestamptz to New York clock time in the query.
+**Out:** appended to the feature table, same schema and same feature logic (`features.py`).
 
-- **Which hours:** from the hour after the newest one already in `/processed/features` (or
-  `--start`, default 2025-01-01, on the first run) up to, but not including, the newest final
-  hour in `hourly_demand`. The newest hour is left for the next run in case the stream is still writing it.
-  A second run with nothing new does nothing.
-- **Weather = forecasts:** for each hour, the newest forecast issued no later than the start of
-  the hour (the same rule as the ML scorer), so no future information leaks into training. (The 2017–2024 data uses observed weather; this
-  mismatch is a known limitation.)
+- **Weather = observations**, like 2017–2024, so the whole table uses one definition. The
+  model still predicts from forecasts.
+- **Which hours:** from the hour after the newest one already in the table (or `--start`,
+  default 2025-01-01, on the first run) up to, but not including, the newest final hour in
+  `hourly_demand`, and only through the newest closed weather hour. A run with nothing new
+  does nothing.
+- **Resets:** the live years (>= `--start`) belong to one simulation generation, recorded in
+  `<out>/_live_generation`. When the generation changes, the job deletes those partitions and
+  the models in `--model-root` trained after `--start` (`through-N` with N after
+  2025-01-01 00:00 New York), then rebuilds from the new run. The 2017–2024 data and models
+  are kept. If a reset happens while the job runs, nothing is written.
 - Manhattan is filtered again here.
-- Hours with no forecast before them are dropped with a warning.
+- Hours with no weather before them are dropped with a warning.
 - `--dry-run` shows the new rows without writing them.
 
 ```console
-kubectl apply -f prepare-training-cronjob.yaml
-kubectl -n bd-gr-02 create job --from=cronjob/prepare-training-observations prepare-manual
+kubectl -n bd-gr-02 create job --from=cronjob/taxi-platform-ml-training-prep prepare-manual
 kubectl -n bd-gr-02 logs -f job/prepare-manual
 ```

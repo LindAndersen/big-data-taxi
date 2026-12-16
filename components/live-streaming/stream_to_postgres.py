@@ -1,28 +1,35 @@
 """
 Spark Structured Streaming: Kafka -> PostgreSQL.
 
-Two streams, both written to PostgreSQL:
+Two streams, both Avro (schemas in deploy/helm/taxi-platform/files/avro), both written
+to PostgreSQL:
 - taxi:    replayed taxi trips (producer: components/Taxi-live). Sends microbatch
            increments to PostgreSQL, which accumulates pickups and finalizes hours.
-- weather: Central Park forecast revisions, written to ml_ready_weather_forecasts
-           as they arrive.
+- weather: replayed NOAA Central Park observations (producer:
+           components/weather-forecast/replay_noaa.py). PostgreSQL stores each report
+           and closes the hourly averages (database/weather_stream.sql).
 
 Run locally:  python stream_to_postgres.py      (see README.md)
 In cluster:   live-streaming-deployment.yaml   (settings come from environment variables)
 """
 import json
 import os
+from pathlib import Path
 
 import pyspark
 from pyspark.sql import SparkSession, functions as F
+from pyspark.sql.avro.functions import from_avro
 
 # Settings. The defaults match docker-compose.yml; in the cluster they come from the
 # chart's pipeline ConfigMap, the Postgres Secret and the Deployment.
 KAFKA = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
-TAXI_TOPIC = os.environ.get("KAFKA_TAXI_TOPIC", "taxi-events")
-WEATHER_TOPIC = os.environ.get("KAFKA_WEATHER_TOPIC", "weather-events")
+TAXI_TOPIC = os.environ.get("KAFKA_TAXI_TOPIC", "taxi-pickups")
+WEATHER_TOPIC = os.environ.get("KAFKA_WEATHER_TOPIC", "weather-observations")
+# AVRO_SCHEMA_DIR in the cluster (the chart's avro-schemas ConfigMap); the repo copy locally.
+SCHEMAS = Path(os.environ.get("AVRO_SCHEMA_DIR") or
+               Path(__file__).resolve().parents[2] / "deploy/helm/taxi-platform/files/avro")
 # Where to start reading the first time (no checkpoint yet): "earliest", "latest" or
-# a JSON offset like {"taxi-events":{"0":1234}}
+# a JSON offset like {"taxi-pickups":{"0":1234}}
 STARTING_OFFSETS = os.environ.get("STARTING_OFFSETS", "earliest")
 WEATHER_STARTING_OFFSETS = os.environ.get("WEATHER_STARTING_OFFSETS", "earliest")
 CHECKPOINTS = os.environ.get("CHECKPOINT_DIR", "out/checkpoints")
@@ -40,15 +47,13 @@ PG_PROPS = {"user": PG_USER, "password": PG_PASSWORD, "driver": "org.postgresql.
 # The backend's tables (database/schema.sql)
 DEMAND_TABLE = "hourly_demand"
 ZONES_TABLE = "taxi_zones"
-FORECAST_TABLE = "public.ml_ready_weather_forecasts"
-# Created by this job, each holds one micro-batch before it is upserted
-FORECAST_STAGING = "weather_forecast_generation_staging"
+OBSERVATION_TABLE = "weather_observations"
 
-# The JSON fields we use from each Kafka message. Other fields are ignored.
-TAXI_SCHEMA = "tpep_pickup_datetime STRING, PULocationID INT, simulation_generation INT"
-FORECAST_SCHEMA = """event_type STRING, forecast_for STRING, fetched_at STRING,
-    temperature_c DOUBLE, precipitation_mm DOUBLE, humidity_pct DOUBLE,
-    wind_speed_kmh DOUBLE, simulation_generation INT"""
+# Kafka values are plain Avro binary written with these schemas (no registry header).
+TAXI_SCHEMA = (SCHEMAS / "taxi_pickup.avsc").read_text()
+WEATHER_SCHEMA = (SCHEMAS / "weather_observation.avsc").read_text()
+# Records that do not match the schema become null and are dropped instead of failing.
+AVRO_OPTIONS = {"mode": "PERMISSIVE"}
 
 spark = (
     SparkSession.builder.appName("live-streaming")
@@ -56,6 +61,7 @@ spark = (
     # Kafka connector + Postgres driver (when started with spark-submit, pass --packages instead)
     .config("spark.jars.packages",
             f"org.apache.spark:spark-sql-kafka-0-10_2.13:{pyspark.__version__},"
+            f"org.apache.spark:spark-avro_2.13:{pyspark.__version__},"
             "org.postgresql:postgresql:42.7.4")
     # Run everything in UTC, so timestamps reach Postgres unchanged
     .config("spark.driver.extraJavaOptions", "-Duser.timezone=UTC")
@@ -73,19 +79,21 @@ def postgres_connection():
     return spark._jvm.org.postgresql.Driver().connect(PG_URL, props)
 
 
-def upsert(batch, staging, sql):
-    """Copy a micro-batch to a staging table, then insert it into the backend's table
-    with `sql` (INSERT ... ON CONFLICT DO UPDATE). Overwriting existing rows makes a
-    re-run batch (after a crash) harmless."""
-    if batch.isEmpty():
-        # Most batches have nothing new. Skip them: every INSERT on the backend's tables,
-        # even an empty one, fires its change notification.
-        return
-    batch.write.jdbc(PG_URL, staging, mode="overwrite",
-                     properties={**PG_PROPS, "truncate": "true"})
+def call_with_json(function, *args):
+    """Call a PostgreSQL function whose last argument is a JSON array of rows."""
     connection = postgres_connection()
     try:
-        connection.createStatement().execute(sql)
+        placeholders = ", ".join(["?"] * (len(args) - 1) + ["?::jsonb"])
+        statement = connection.prepareStatement(f"SELECT {function}({placeholders})")
+        try:
+            for index, value in enumerate(args, start=1):
+                if isinstance(value, int):
+                    statement.setLong(index, value)
+                else:
+                    statement.setString(index, value)
+            statement.execute()
+        finally:
+            statement.close()
     finally:
         connection.close()
 
@@ -99,36 +107,17 @@ def write_pickup_increments(batch, batch_id):
     )
     if not increments:
         return
-    connection = postgres_connection()
-    try:
-        statement = connection.prepareStatement("SELECT public.apply_taxi_pickup_batch(?, ?, ?::jsonb)")
-        try:
-            statement.setString(1, TAXI_STREAM_ID)
-            statement.setLong(2, batch_id)
-            statement.setString(3, json.dumps([row.asDict() for row in increments]))
-            statement.execute()
-        finally:
-            statement.close()
-    finally:
-        connection.close()
+    call_with_json("public.apply_taxi_pickup_batch", TAXI_STREAM_ID, batch_id,
+                   json.dumps([row.asDict() for row in increments]))
 
 
-FORECAST_COLUMNS = ("valid_hour", "issued_at", "temperature", "precipitation",
-                    "humidity", "wind_speed")
-
-
-def write_forecasts(batch, batch_id):
-    """Keep the original values for each committed forecast revision."""
-    cols = ", ".join(FORECAST_COLUMNS)
-    upsert(batch, FORECAST_STAGING, f"""
-        WITH clock AS MATERIALIZED (
-            SELECT generation FROM public.simulation_clock WHERE singleton FOR SHARE
-        )
-        INSERT INTO {FORECAST_TABLE} ({cols})
-        SELECT {cols} FROM {FORECAST_STAGING} AS stage
-        JOIN clock ON stage.simulation_generation = clock.generation
-        ON CONFLICT (valid_hour, issued_at) DO NOTHING
-    """)
+def write_observations(batch, batch_id):
+    """Store the reports; PostgreSQL closes the hourly averages. Re-running a batch
+    after a crash is harmless: reports and closed hours are inserted only once."""
+    reports = batch.collect()
+    if reports:
+        call_with_json("public.apply_weather_observation_batch",
+                       json.dumps([row.asDict() for row in reports]))
 
 
 # Manhattan zones from the backend's taxi_zones table. Other zones are dropped, because
@@ -142,11 +131,13 @@ trips = (
     .option("startingOffsets", STARTING_OFFSETS)
     .option("maxOffsetsPerTrigger", os.environ.get("TAXI_MAX_OFFSETS_PER_TRIGGER", "200000"))
     .load()
-    .select(F.from_json(F.col("value").cast("string"), TAXI_SCHEMA).alias("msg"))
+    .select(from_avro("value", TAXI_SCHEMA, AVRO_OPTIONS).alias("msg"))
     .select(
-        F.try_to_timestamp("msg.tpep_pickup_datetime").alias("pickup_ts"),  # New York clock time
+        # New York clock time (timestamp_ntz); the session time zone is UTC, so the cast
+        # keeps the wall-clock value for to_utc_timestamp below.
+        F.col("msg.tpep_pickup_datetime").cast("timestamp").alias("pickup_ts"),
         F.col("msg.PULocationID").alias("zone_id"),
-        F.coalesce(F.col("msg.simulation_generation"), F.lit(0)).alias("simulation_generation"),
+        F.col("msg.simulation_generation").alias("simulation_generation"),
     )
     .where(F.col("pickup_ts").isNotNull())
     .join(F.broadcast(manhattan), "zone_id")
@@ -158,34 +149,21 @@ trips = (
     )
 )
 
-def forecast_rows(messages):
-    """Parse each forecast revision with its original timestamp offsets."""
-    offset = r"(Z|[+-]\d{2}:\d{2})$"
-    return (
-        messages.select(F.from_json(F.col("value").cast("string"), FORECAST_SCHEMA).alias("msg"))
-        .where(F.col("msg.event_type") == "weather.forecast")
-        .select("msg.*")
-        .where(F.col("forecast_for").rlike(offset) & F.col("fetched_at").rlike(offset))
-        .select(
-            F.try_to_timestamp("forecast_for").alias("valid_hour"),
-            F.try_to_timestamp("fetched_at").alias("issued_at"),
-            F.col("temperature_c").alias("temperature"),
-            F.col("precipitation_mm").alias("precipitation"),
-            F.col("humidity_pct").alias("humidity"),
-            F.col("wind_speed_kmh").alias("wind_speed"),
-            F.coalesce(F.col("simulation_generation"), F.lit(0)).alias("simulation_generation"),
-        )
-        .where(F.col("issued_at").isNotNull()
-               & (F.col("valid_hour") == F.date_trunc("hour", "valid_hour")))
-    )
-
-
-forecasts = forecast_rows(
+observations = (
     spark.readStream.format("kafka")
     .option("kafka.bootstrap.servers", KAFKA)
     .option("subscribe", WEATHER_TOPIC)
     .option("startingOffsets", WEATHER_STARTING_OFFSETS)
     .load()
+    .select(from_avro("value", WEATHER_SCHEMA, AVRO_OPTIONS).alias("msg"))
+    .where(F.col("msg.event_type") == "weather.observation")
+    .select(
+        (F.unix_micros("msg.observed_at") / 1_000_000).alias("observed_epoch"),
+        "msg.report_type", "msg.temperature_c", "msg.precipitation_mm",
+        "msg.relative_humidity_pct", "msg.wind_speed_mps", "msg.present_weather",
+        "msg.sky_conditions", "msg.simulation_generation",
+    )
+    .where(F.col("observed_epoch").isNotNull())
 )
 
 (
@@ -196,13 +174,14 @@ forecasts = forecast_rows(
     .start()
 )
 (
-    forecasts.writeStream
-    .foreachBatch(write_forecasts)
-    .option("checkpointLocation", f"{CHECKPOINTS}/weather-forecasts")
+    observations.writeStream
+    .foreachBatch(write_observations)
+    .option("checkpointLocation", os.environ.get(
+        "WEATHER_CHECKPOINT_DIR", f"{CHECKPOINTS}/weather-observations"))
     .trigger(processingTime="10 seconds")
     .start()
 )
 
-print(f"Streaming {TAXI_TOPIC} -> {DEMAND_TABLE} and {WEATHER_TOPIC} -> {FORECAST_TABLE}",
+print(f"Streaming {TAXI_TOPIC} -> {DEMAND_TABLE} and {WEATHER_TOPIC} -> {OBSERVATION_TABLE}",
       flush=True)
 spark.streams.awaitAnyTermination()

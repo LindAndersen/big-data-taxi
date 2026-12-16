@@ -52,6 +52,15 @@ Before deploying the taxi stream, apply `database/taxi_stream.sql` to
 the PostgreSQL function that applies a taxi microbatch, advances the
 event-time watermark, and records the last committed batch.
 
+## Apply the weather stream accumulator
+
+Before deploying the weather stream, apply `database/weather_stream.sql` to `taxi_demo`
+(after `schema.sql` and `simulation_clock.sql`) with the same `psql` command. It adds
+`weather_hourly_observations` (observed weather per closed simulated hour, in the training
+units) and `apply_weather_observation_batch`, which stores a micro-batch of NOAA reports
+from the current simulation generation and closes the hours before the newest report.
+It is safe to rerun. A simulation reset deletes the live rows of both weather tables.
+
 ## Inspect notifications manually
 
 With the backend connected to the same approved database, open:

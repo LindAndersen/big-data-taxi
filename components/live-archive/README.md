@@ -1,6 +1,7 @@
 # Kafka archive
 
-The archive Deployment subscribes to Kafka application topics, including
+The archive Deployment subscribes to every Kafka application topic: today the Avro
+topics `taxi-pickups` and `weather-observations`, and the older JSON topics
 `taxi-events` and `weather-events`. It copies records to HDFS as Parquet on a
 one-minute trigger. It keeps Kafka keys, values and headers in their original
 binary format, alongside topic, partition, offset and timestamp metadata.

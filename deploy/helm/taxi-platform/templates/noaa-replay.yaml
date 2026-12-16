@@ -72,14 +72,17 @@ spec:
           env:
             - name: SIMULATION_CLOCK_URL
               value: {{ printf "http://%s-backend:%v/api/simulation" .Release.Name .Values.backend.service.port | quote }}
-            - name: PYTHONPATH
-              value: /app
+            - name: AVRO_SCHEMA_DIR
+              value: /schemas
           volumeMounts:
             - name: observations
               mountPath: /observations
               readOnly: true
             - name: scripts
               mountPath: /scripts
+              readOnly: true
+            - name: avro-schemas
+              mountPath: /schemas
               readOnly: true
             - name: state
               mountPath: /state
@@ -89,6 +92,9 @@ spec:
         - name: scripts
           configMap:
             name: {{ $name }}-script
+        - name: avro-schemas
+          configMap:
+            name: {{ .Release.Name }}-avro-schemas
         - name: state
           persistentVolumeClaim:
             claimName: {{ $name }}-state

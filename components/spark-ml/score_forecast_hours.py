@@ -1,4 +1,5 @@
-"""Score each ready PostgreSQL forecast revision across all Manhattan zones."""
+"""Fetch the forecasts known at the simulation time from Open-Meteo, store them in
+PostgreSQL, and score each forecast revision across all Manhattan zones."""
 
 import argparse
 import os
@@ -9,7 +10,29 @@ import psycopg
 from pyspark.ml import PipelineModel
 from pyspark.sql import SparkSession, functions as F
 
+from open_meteo_forecasts import PreviousRuns
 from predict_pickups import forecast_features, published_models
+
+# The simulation starts (and every reset returns) here: 2025-01-01 00:00 in New York.
+LIVE_START = datetime(2025, 1, 1, 5, tzinfo=timezone.utc)
+
+CLOCK = """
+SELECT simulated_at + CASE WHEN running
+         THEN (statement_timestamp() - anchored_at) * speed ELSE interval '0 seconds' END,
+       generation
+FROM public.simulation_clock WHERE singleton
+"""
+
+LAST_ISSUE = """
+SELECT max(issued_at) FROM public.ml_ready_weather_forecasts WHERE valid_hour >= %s
+"""
+
+INSERT_FORECAST = """
+INSERT INTO public.ml_ready_weather_forecasts
+    (valid_hour, issued_at, temperature, precipitation, humidity, wind_speed)
+VALUES (%s, %s, %s, %s, %s, %s)
+ON CONFLICT (valid_hour, issued_at) DO NOTHING
+"""
 
 
 UNSCORED = """
@@ -51,10 +74,31 @@ precipitation double, humidity double, wind_speed double
 """
 
 
+def ingest_forecasts(connection, source):
+    """Store every forecast issued since the last stored one, up to the simulation time.
+    A reset deletes the run's forecasts, so the new run starts again at LIVE_START."""
+    as_of, generation = connection.execute(CLOCK).fetchone()
+    last = connection.execute(LAST_ISSUE, (LIVE_START,)).fetchone()[0]
+    forecasts = source.issued_between(last, as_of, LIVE_START)
+    if not forecasts:
+        return
+    with connection.transaction(), connection.cursor() as cursor:
+        current = cursor.execute(
+            "SELECT generation FROM public.simulation_clock WHERE singleton FOR SHARE"
+        ).fetchone()
+        if current != (generation,):
+            return
+        cursor.executemany(INSERT_FORECAST, forecasts)
+    print(f"Stored {len(forecasts)} forecasts issued {forecasts[0][1].isoformat()} to "
+          f"{forecasts[-1][1].isoformat()}", flush=True)
+
+
 def score_hours(spark, connection, model_root, poll_seconds):
     loaded_path = None
     model = None
+    source = PreviousRuns()
     while True:
+        ingest_forecasts(connection, source)
         versions = published_models(spark, model_root)
         if not versions:
             time.sleep(poll_seconds)

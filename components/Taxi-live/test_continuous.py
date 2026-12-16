@@ -1,3 +1,4 @@
+import io
 import json
 import tempfile
 import unittest
@@ -6,6 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import duckdb
+from fastavro import schemaless_reader
 
 import continuous as replay
 
@@ -46,7 +48,8 @@ class ContinuousReplayTests(unittest.TestCase):
 
             def send(month, after, end):
                 replay.publish_month(path, month, after, end, clock, producer, "taxi", cursor)
-                ids = [json.loads(c.kwargs["value"])["event_id"] for c in producer.send.call_args_list]
+                ids = [schemaless_reader(io.BytesIO(c.kwargs["value"]), replay.TAXI_SCHEMA, None)["event_id"]
+                       for c in producer.send.call_args_list]
                 producer.send.reset_mock()
                 return ids
 

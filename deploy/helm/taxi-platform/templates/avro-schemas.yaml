@@ -1,0 +1,8 @@
+# Avro schemas shared by the Kafka producers and the streaming job. The messages carry
+# plain Avro binary (no Schema Registry header); both sides read the schema from here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-avro-schemas
+data:
+{{ (.Files.Glob "files/avro/*.avsc").AsConfig | indent 2 }}

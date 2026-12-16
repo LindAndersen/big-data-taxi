@@ -21,6 +21,7 @@ git diff e501999^..HEAD
 
 1. [Commits](#commits)
 2. [How the system works now](#how-the-system-works-now)
+   - [Realignment with the architecture diagram](#realignment-with-the-architecture-diagram)
 3. [Database](#database-database)
 4. [Backend](#backend-componentsbackend)
 5. [Frontend](#frontend-componentsfrontend)
@@ -49,7 +50,9 @@ git diff e501999^..HEAD
 | `07e7d65` | Extend forecast horizon to 7 days and score forecasts per issue time | 5 |
 | `9bb3362` | Add backfill model cutoff so the first simulated day gets predictions | 2 |
 | `8f606d4` | Train per-zone weekly pattern with holiday flag on a 2-year window | 4 |
-| `d9013f9`, `51d8945`, later | This change log; README image-tag correction | 1–2 |
+| `d9013f9`, `51d8945`, `37c8c96` | This change log; README image-tag correction | 1–2 |
+| `57bb645`, `9907fb4` | Reset-aware NOAA replay, stale docs, frontend `0.3.5` | 8, 2 |
+| realignment commit | Realignment with the architecture diagram: Avro, NOAA stream, Open-Meteo in the prediction service, training preparation | many |
 
 `e501999` bundles work done earlier that day: a shared simulation clock,
 replay of archived forecasts, PostgreSQL-side hour closing, a reset button,
@@ -59,30 +62,32 @@ fix in Spark SQL that made the historical load work.
 
 ## How the system works now
 
+This describes the system after the [realignment with the architecture
+diagram](#realignment-with-the-architecture-diagram). Sections further down that
+describe the forecast replay through Kafka document how it worked before that.
+
 ```
                     ┌────────────── simulation_clock (PostgreSQL) ───────────────┐
                     │  simulated_at, anchored_at, running, speed, generation     │
-                    └───────▲───────────────────▲────────────────────▲───────────┘
-                GET/PATCH/  │                   │ GET /api/simulation│
-                reset via   │                   │                    │
-                backend API │                   │                    │
-   Dashboard ──────────────┘          Taxi producer          Forecast replay
-   (frontend)                         (taxi-continuous)      (taxi-forecast-replay)
-                                       HDFS /raw/taxi         HDFS /raw/weather/forecast_archive.jsonl
-                                            │ taxi-events             │ weather-events
-                                            ▼                         ▼
-                                     Kafka ─┬─────────────────────────┤
-                                            │                         │
-                         live-streaming (Spark)              Kafka archive (Spark)
-                         ├─ taxi increments → apply_taxi_pickup_batch()  → HDFS /live_archive (Parquet)
-                         └─ forecasts → ml_ready_weather_forecasts
-                                            │
-                        ml-predict scorer (Spark) ← models in HDFS /models/pickup-regression-metric
-                                            │                     ▲
-                                            ▼                     │ hourly training CronJob
-                                    demand_predictions            │ (HDFS /processed/features-metric)
-                                            │
-   historical-demand hook (Spark SQL): HDFS features 2017–2024 → hourly_demand (final rows)
+                    └───▲───────────────▲───────────────────▲──────────────▲─────┘
+        GET/PATCH/reset │               │ GET /api/simulation│              │ SQL
+        via backend API │               │                    │              │
+   Dashboard ───────────┘     Taxi producer           NOAA replay     ml-predict (Spark)
+   (frontend)                 (taxi-continuous)       (noaa-replay)   ├─ Open-Meteo Previous Runs API
+                              HDFS /raw/taxi          HDFS /raw/weather│  → ml_ready_weather_forecasts
+                                   │ taxi-pickups (Avro)   │ weather-observations (Avro)
+                                   ▼                       ▼          └─ scores each new forecast
+                            Kafka ─┬───────────────────────┤             → demand_predictions
+                                   │                       │                  ▲ models
+              live-streaming (Spark)                Kafka archive (Spark)     │
+              ├─ taxi → apply_taxi_pickup_batch()   → HDFS /live_archive      │
+              │         → hourly_demand                                        │
+              └─ weather → apply_weather_observation_batch()                   │
+                        → weather_observations, weather_hourly_observations    │
+                                   │                                           │
+              ml-training-prep (:50, Spark SQL) → HDFS /processed/features-metric
+                                                   → ml-train (:00) → HDFS /models/…-metric
+   historical-demand hook (Spark SQL): HDFS features 2017–2024 → hourly_demand, weather_observations
 ```
 
 **Clock.**
@@ -91,32 +96,189 @@ fix in Spark SQL that made the historical load work.
 - It starts paused at **2025-01-01 00:00 New York time** (`2025-01-01T05:00Z`).
 - The dashboard starts, pauses, changes speed and resets through the backend.
 
-**Producers.**
+**Producers (Kafka, Avro).**
 - The taxi producer publishes each trip once simulated time passes its pickup
-  time.
-- The forecast replay publishes each archived forecast once simulated time
-  passes the time it was issued.
+  time (`taxi-pickups`).
+- The NOAA replay publishes each hourly Central Park observation once simulated
+  time passes its time (`weather-observations`).
 
 **Streaming.**
-- Spark turns taxi events into per-zone, per-hour increments.
-- PostgreSQL adds them up and decides when an hour is final: 10 minutes of
-  event time after it ends.
-- Forecasts are stored as immutable revisions.
+- Spark turns taxi events into per-zone, per-hour increments. PostgreSQL adds them
+  up and decides when an hour is final: 10 minutes of event time after it ends.
+- Spark passes weather reports to PostgreSQL, which stores them and averages each
+  hour once a report from a later hour arrives.
 
 **Predictions.**
-- The scorer predicts all 69 zones for each forecast issue time.
-- It uses the newest model trained only on data from before that issue time,
-  so the model never sees the future.
-- With 1- to 7-day forecast leads, every hour gets up to 7 predictions,
-  revised daily. The dashboard shows the newest one known at the simulated
-  time.
+- The prediction service fetches the forecasts that exist at the simulated time
+  from Open-Meteo's Previous Runs API (1- to 7-day leads) and stores them.
+- It predicts all 69 zones for each forecast issue time, with the newest model
+  trained only on data from before that issue time.
+- Every hour gets up to 7 predictions, revised daily. The dashboard shows the
+  newest one known at the simulated time.
+
+**Retraining.**
+- Ten minutes before each hourly training run, the preparation job appends the
+  closed simulated hours (final demand + observed weather) to the feature table.
+- Training publishes a new model once a week of new hours exists.
 
 **Resets.**
-- A reset increments `generation`.
-- Producers start over with fresh checkpoints.
-- The stream, the forecast writer and the scorer drop anything tagged with an
-  older generation.
-- Historical rows (before 2025) are kept.
+- A reset increments `generation` and deletes the run's rows from 2025 on.
+- Producers start over with fresh checkpoints; the stream and the prediction
+  service drop anything from an older generation.
+- The preparation job deletes the simulated years from the feature table and the
+  models trained on them.
+- Historical rows and models (through 2024) are kept.
+
+## Realignment with the architecture diagram
+
+The deployment differed from the architecture diagram: Kafka carried archived
+**forecasts**, observed weather was not streamed at all, the prediction service never
+called Open-Meteo, events were JSON, and the retraining loop had no data source. This
+change makes the deployment follow the diagram. Decisions made with the team:
+
+| Question | Decision |
+|---|---|
+| Where do forecasts come from? | The prediction service fetches them from Open-Meteo, driven by the simulation clock (as in the diagram). |
+| When are predictions made? | Whenever a new forecast exists (every simulated hour, 7 leads). |
+| Observed weather | Streamed from NOAA through Kafka; PostgreSQL averages each closed hour. |
+| Retraining weather | Observed weather (as in 2017–2024); the preparation job runs in Helm and handles resets. |
+| Event format | Avro. |
+
+### Event format: Avro
+
+- New schemas in `deploy/helm/taxi-platform/files/avro/`:
+  - `taxi_pickup.avsc` (`taxi.events.TaxiPickup`): `event_id`, `event_type`,
+    `simulation_generation` (int), `tpep_pickup_datetime` (`local-timestamp-micros`, New
+    York clock time as in the TLC file), `VendorID` and `PULocationID` (nullable int).
+  - `weather_observation.avsc` (`taxi.events.WeatherObservation`): `event_id`,
+    `event_type`, `simulation_generation`, `observed_at` (`timestamp-micros`, UTC),
+    `report_type`, nullable `temperature_c`, `precipitation_mm`, `relative_humidity_pct`,
+    `wind_speed_mps`, `present_weather`, `sky_conditions`.
+- Messages are plain Avro binary without a Schema Registry header; no registry is
+  deployed. Producer and consumer read the same schema files.
+- New template `templates/avro-schemas.yaml`: ConfigMap `taxi-platform-avro-schemas` with
+  both files. Producers and the stream mount it at `/schemas` and set
+  `AVRO_SCHEMA_DIR=/schemas`; outside the cluster the code falls back to the repository
+  copy.
+- New topics, because the old ones hold JSON: `pipeline.kafka.taxiTopic` is now
+  `taxi-pickups` and `weatherTopic` is `weather-observations` (chart defaults and the
+  local `docker-compose.yml`). The bootstrap hook creates them. The old JSON topics are
+  no longer read; the Kafka archive keeps archiving every topic.
+
+### Taxi producer (`components/Taxi-live`)
+
+- `continuous.py`: each trip is encoded with `taxi_pickup.avsc` (fastavro
+  `schemaless_writer`); the pickup time is sent as a naive datetime instead of an ISO
+  string.
+- `continuous.Dockerfile`: installs `fastavro==1.14.0`. Image `taxi-continuous:0.4.0`.
+- `pod/continuous.yaml`: image `0.4.0`, mounts the schemas ConfigMap.
+- `test_continuous.py`: decodes the Avro messages.
+- `producer.py`: `--preview` still prints JSON, but publishing to Kafka now stops with a
+  message pointing to `continuous.py` (the console producer can't send Avro).
+
+### Weather (`components/weather-forecast`)
+
+- `replay_noaa.py`: publishes FM-15 observations as Avro (`weather_observation.avsc`).
+  The clock helpers it used to import from `replay_archive.py` are now part of it. It
+  trims empty `present_weather`/`sky_conditions` to null.
+- New `Replay.Dockerfile` (python 3.13, kafka-python, fastavro). Image
+  `taxi-weather-replay:0.3.0`; `noaaReplay.image` is `0.3.0`.
+- Removed: `replay_archive.py`, `Archive.Dockerfile`, `archive-replay.yaml` (the forecast
+  replay through Kafka) and `download_archive.py` (the archive export). The prediction
+  service now makes the same Previous Runs request itself.
+- `README.md`: the replay section describes the NOAA replay; the Danish section on the
+  daily real-calendar forecast job is unchanged except for the topic name.
+
+### Database (`database/weather_stream.sql`, new)
+
+- Table `weather_hourly_observations`: `hour` (timestamptz, primary key, whole UTC hour),
+  `temperature`, `precipitation`, `humidity`, `wind_speed` (km/h), `reports`.
+- Function `apply_weather_observation_batch(reports jsonb)`:
+  1. Reads the clock generation (`FOR SHARE`).
+  2. Inserts the batch's reports of that generation from 2025-01-01 00:00 New York on into
+     `weather_observations` (`ON CONFLICT DO NOTHING`).
+  3. Closes every hour from the first unclosed one up to the hour of the newest report:
+     averages of the FM-15 reports, wind × 3.6. Closed hours are never changed.
+- `database/README.md` explains how to apply it.
+
+### Live streaming (`components/live-streaming`)
+
+- `stream_to_postgres.py`:
+  - Reads both topics with `from_avro(..., {"mode": "PERMISSIVE"})`: a message that
+    doesn't match its schema becomes null and is dropped.
+  - The taxi pickup time arrives as `timestamp_ntz` and is cast to `timestamp` (UTC
+    session) before the New York → UTC conversion, so the hour logic is unchanged.
+  - The weather stream replaces the forecast stream: it collects each micro-batch and calls
+    `apply_weather_observation_batch`. Both streams share a small `call_with_json` helper.
+  - Adds the `spark-avro` package; default topics are the new ones.
+- `live-streaming-deployment.yaml`: image `taxi-streaming:0.2.0`, `spark-avro` package,
+  new checkpoint `/checkpoints/live-streaming-avro` (so new stream IDs), schemas mounted,
+  the pinned starting offsets for the old topics removed.
+- `docker-compose.yml`: creates the new topics.
+
+### Prediction service (`components/spark-ml`)
+
+- New `open_meteo_forecasts.py`: requests the Previous Runs API (`gfs_global`, Central
+  Park, the four variables at `_previous_day1` … `_previous_day7`) and returns forecasts
+  with `issued_at = valid_hour − lead`. `PreviousRuns.issued_between(after, until,
+  first_valid)` returns only forecasts issued after `after` and at or before `until` (the
+  simulation time), which prevents lookahead. Days are cached; one request covers 16
+  target days. Network errors are logged and retried after 60 s.
+- `score_forecast_hours.py`: each loop first runs `ingest_forecasts`: reads the
+  simulation time and the newest stored issue time, fetches what was issued in between,
+  and inserts it into `ml_ready_weather_forecasts` in one transaction if the generation is
+  unchanged. Scoring is unchanged.
+- `Dockerfile`: copies the new module. Image `taxi-ml:0.3.0` (prediction and training).
+
+### Training preparation (`components/spark-sql`, Helm)
+
+- `prepare_training_observations.py`:
+  - Weather comes from `weather_hourly_observations` (observed) instead of forecasts;
+    `--any-forecast` is gone.
+  - Only hours whose demand is final **and** whose weather is closed are added.
+  - Resets: the generation is stored in `<out>/_live_generation`. When it changes, the job
+    deletes the feature partitions from `--start` (2025) on and, with `--model-root`, the
+    models `through-N` with N after 2025-01-01 00:00 New York; then it rebuilds. If the
+    generation changes while it runs, nothing is written.
+- Removed the standalone `prepare-training-cronjob.yaml`; new chart template
+  `templates/ml-training-prep.yaml`: CronJob `taxi-platform-ml-training-prep`
+  (`ml.trainingPrep`: enabled, `"50 * * * *"`), image `sparkSql.image`
+  (`taxi-spark-sql:0.4.0`), same feature path and model root as training.
+- `README.md` rewritten for the recurring job.
+
+### Backend (`components/backend`)
+
+- `src/simulation.ts`: a reset also deletes `weather_observations` and
+  `weather_hourly_observations` from the reset time on. Image `taxi-backend:0.4.0`.
+
+### Values
+
+- Chart defaults: new topic names, `noaaReplay.image` `taxi-weather-replay:0.3.0`,
+  `ml.trainingPrep`.
+- `deploy/simulation-values.yaml`: `taxi-spark-sql:0.4.0`, `taxi-ml:0.3.0` (training and
+  prediction), `noaaReplay.enabled: true`, backend `0.4.0`.
+- `deploy/simulation.md` describes the new flow.
+
+### Tested locally before deploying
+
+With Kafka 3.9.1 and PostgreSQL 17 in Docker, all `database/*.sql` applied:
+
+- **Taxi:** 3 hours of real January 2025 trips (23,069 events) published by
+  `continuous.publish_month` as Avro, plus one event from an older generation and one
+  non-Avro message. The stream's counts for Manhattan matched the Parquet file exactly
+  (6,560 / 7,384 / 5,997); the old-generation event was dropped; the bad message didn't
+  stop the stream; two hours were finalized for all 69 zones.
+- **Weather:** `replay_noaa.replay` published 4 FM-15 reports (the FM-16 row was skipped).
+  All 4 were stored, 3 hours were closed with wind converted to km/h, and the hour of the
+  newest report stayed open.
+- **Forecasts:** against the real Open-Meteo API, the first call stored 679 forecasts
+  (issued 2024-12-25 05:00Z to 2025-01-01 05:00Z, the same set the archive used to give);
+  a repeat stored nothing; after the clock moved 3 h 20 min, 21 more (7 per hour); none
+  issued after the clock.
+- **Training preparation:** the first run added 1 hour × 69 zones with the observed
+  weather; a second run did nothing; after setting the generation to 1 it deleted the
+  2025 partition and a 2025 model, kept the 2024 model, and rebuilt the hour.
+- `test_continuous.py` passes; the chart renders with `helm template`.
 
 ## Database (`database/`)
 
@@ -398,6 +560,8 @@ All changes are in [e501999]. Image
 
 ### `download_archive.py` (new [e501999], changed [07e7d65])
 
+*Removed in the [realignment](#realignment-with-the-architecture-diagram).*
+
 - It exports Central Park forecasts (40.7829, −73.9654, model `gfs_global`)
   from Open-Meteo's Previous Runs API, in 30-day chunks.
 - Fields: `temperature_2m`, `relative_humidity_2m`, `precipitation` and
@@ -415,6 +579,8 @@ All changes are in [e501999]. Image
 - Usage: `python3 download_archive.py --start 2025-01-01 --end 2026-09-30 > forecast_archive.jsonl`.
 
 ### `replay_archive.py`, `Archive.Dockerfile`, `archive-replay.yaml` (new [e501999])
+
+*Removed in the [realignment](#realignment-with-the-architecture-diagram).*
 
 - **`replay_archive.py`:**
   - It reads the archive. It validates that each timestamp has an offset,

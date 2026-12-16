@@ -32,6 +32,8 @@ export async function resetSimulation(req: Request, res: Response) {
       ['hourly_demand', 'pickup_hour'],
       ['demand_predictions', 'pickup_hour'],
       ['ml_ready_weather_forecasts', 'valid_hour'],
+      ['weather_observations', 'observed_at'],
+      ['weather_hourly_observations', 'hour'],
     ]) {
       await client.query(`DELETE FROM public.${table} WHERE ${column} >= $1`, [rows[0].asOf])
     }

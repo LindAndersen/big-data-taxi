@@ -15,6 +15,6 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        for t in taxi-events weather-events; do
+        for t in taxi-pickups weather-observations; do
           until /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic $$t; do sleep 2; done
         done

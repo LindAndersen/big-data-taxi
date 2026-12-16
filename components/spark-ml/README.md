@@ -138,9 +138,33 @@ in place. Cluster scheduling and forecast serving are separate from this job.
 
 ## Predict pickups from weather forecasts
 
-### Score PostgreSQL forecasts as they arrive
+### Fetch forecasts on the simulation clock and score them
 
-`score_forecast_hours.py` checks PostgreSQL every five seconds when idle.
+`score_forecast_hours.py` is the prediction service (`taxi-platform-ml-predict`). On every
+loop it first fetches the forecasts that exist at the current simulation time, then scores
+the ones without predictions.
+
+**Fetching** ([open_meteo_forecasts.py](open_meteo_forecasts.py)): Open-Meteo's
+[Previous Runs API](https://open-meteo.com/en/docs/previous-runs-api) stores what the GFS
+model (`gfs_global`) forecast for each hour 1 to 7 days in advance, for Central Park
+(40.7829, −73.9654): `temperature_2m`, `precipitation`, `relative_humidity_2m` and
+`wind_speed_10m`, at `_previous_day1` … `_previous_day7`.
+
+- A forecast with lead N for target hour V counts as issued at V − N days; Open-Meteo
+  doesn't publish the exact run time.
+- The API returns every lead for every hour, including leads that would be in the future of
+  the simulation. The service only stores forecasts issued at or before the simulation time
+  and after the newest one already stored, so each simulated hour adds seven forecasts (one
+  per lead).
+- At the start of a run (2025-01-01 00:00 New York, also after every reset) it stores all
+  forecasts already issued for the coming week, so the first simulated day has predictions.
+- Results are cached by target day, and one request covers 16 days, so Open-Meteo is called
+  about once per two simulated weeks. If it can't be reached, the service logs it, keeps
+  scoring what it has and retries a minute later. The pod needs HTTPS access to
+  `previous-runs-api.open-meteo.com`.
+- Forecasts are inserted only if the simulation generation hasn't changed meanwhile.
+
+**Scoring:** when idle it checks PostgreSQL every five seconds.
 It takes the oldest issue time with unscored forecasts and scores all of its
 target hours at once (with 1- to 7-day leads, seven hours a day apart) across
 all zones in `public.taxi_zones`, using the latest published model trained
@@ -149,10 +173,9 @@ batches. It inserts all the estimates for an issue time in one transaction into
 `public.demand_predictions`. A retry leaves existing estimates intact.
 A newer issue time creates a new revision for the same target hour.
 
-Apply [the forecast schema](../../database/README.md#apply-the-forecast-schema)
-and deploy [the forecast stream](../live-streaming/README.md) to populate
-`public.ml_ready_weather_forecasts`. Each row is an immutable Central Park
-forecast for a target hour and issue time.
+Apply [the forecast schema](../../database/README.md#apply-the-forecast-schema) first.
+The service fills `public.ml_ready_weather_forecasts` itself; the dashboard reads the same
+table. Each row is an immutable Central Park forecast for a target hour and issue time.
 
 | Columns | Contract |
 |---|---|
@@ -169,7 +192,8 @@ separately to evaluate predictions when actuals are available.
 
 After the forecast relation is available, set `ml.prediction.enabled=true`
 when upgrading the chart. The chart's default scorer image is `frederiklindandersen/taxi-ml:0.2.1`; the
-simulation profile uses `0.2.4`, which scores in batches per issue time. Set `ml.prediction.image` when publishing a newer tag.
+simulation profile uses `0.3.0`, which fetches the forecasts from Open-Meteo itself
+(`0.2.4` scored forecasts that arrived through Kafka). Set `ml.prediction.image` when publishing a newer tag.
 `ml.prediction.database` defaults to `taxi_demo`. The scorer uses the
 platform's PostgreSQL connection configuration and credentials.
 

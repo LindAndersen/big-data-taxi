@@ -1,0 +1,56 @@
+{{- if and .Values.ml.enabled .Values.ml.trainingPrep.enabled }}
+{{- $prep := .Values.ml.trainingPrep }}
+{{- $hdfs := include "taxi-platform.hdfsUri" . }}
+# Appends the newest simulated hours (final demand + observed weather from PostgreSQL)
+# to the training feature table before the hourly training run, and starts the live part
+# of the table and its models over after a simulation reset.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "%s-ml-training-prep" .Release.Name | trunc 52 | trimSuffix "-" }}
+spec:
+  schedule: {{ $prep.schedule | quote }}
+  suspend: {{ $prep.suspend }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          {{- with .Values.sparkSql.imagePullSecrets }}
+          imagePullSecrets:
+            {{- range . }}
+            - name: {{ . | quote }}
+            {{- end }}
+          {{- end }}
+          containers:
+            - name: prepare
+              image: {{ required "sparkSql.image is required for ml.trainingPrep" .Values.sparkSql.image | quote }}
+              command: ["spark-submit"]
+              args:
+                - --master=local[2]
+                - --driver-memory=2g
+                - --conf=spark.jars.ivy=/tmp/.ivy2
+                - --packages=org.postgresql:postgresql:42.7.4
+                - /app/prepare_training_observations.py
+                - {{ printf "--zones=%s%s" $hdfs .Values.sparkSql.zonesPath | quote }}
+                - {{ printf "--out=%s%s" $hdfs (default .Values.sparkSql.outputPath .Values.ml.training.featuresPath) | quote }}
+                - {{ printf "--model-root=%s%s" $hdfs .Values.ml.training.modelRoot | quote }}
+              envFrom:
+                - configMapRef:
+                    name: {{ .Release.Name }}-pipeline-config
+                - secretRef:
+                    name: {{ .Release.Name }}-postgresql
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: POSTGRES_DB
+                  value: {{ .Values.backend.database | quote }}
+              resources:
+                requests:
+                  memory: 3Gi
+                limits:
+                  memory: 3Gi
+{{- end }}

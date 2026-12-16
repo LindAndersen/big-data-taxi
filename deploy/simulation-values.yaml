@@ -1,10 +1,10 @@
 sparkSql:
-  image: frederiklindandersen/taxi-spark-sql:0.3.1
+  image: frederiklindandersen/taxi-spark-sql:0.4.0
   publishHistoricalDemand: true
   outputPath: /processed/features-metric
 
 ml:
-  image: frederiklindandersen/taxi-ml:0.2.4
+  image: frederiklindandersen/taxi-ml:0.3.0
   training:
     featuresPath: /processed/features-metric
     suspend: false
@@ -12,20 +12,20 @@ ml:
   prediction:
     enabled: true
     source: postgres
-    image: frederiklindandersen/taxi-ml:0.2.4
+    image: frederiklindandersen/taxi-ml:0.3.0
     database: taxi_demo
 
 liveArchive:
   enabled: true
 
 noaaReplay:
-  enabled: false
+  enabled: true
 
 backend:
   enabled: true
   image:
     repository: frederiklindandersen/taxi-backend
-    tag: "0.3.3"
+    tag: "0.4.0"
 
 frontend:
   enabled: true

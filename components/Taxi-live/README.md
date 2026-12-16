@@ -24,11 +24,7 @@ python components/Taxi-live/producer.py --month 2025-01 --start 2025-01-01T00:00
 
 ## Publicering til Kafka
 
-Eksemplet læser ét minuts taxiafhentninger fra februar 2026 i HDFS og sender dem til Kafka. Scriptet kopierer månedsfilen til en midlertidig mappe før afspilning og henter navnet på Kafka-emnet fra `KAFKA_TAXI_TOPIC` i platformens ConfigMap. Tilføj `--preview` for at læse filen fra HDFS og vise hændelserne i terminalen.
-
-```powershell
-python components/Taxi-live/producer.py --month 2026-02 --start 15T08:00 --end 15T08:01 --speed 10
-```
+Taxiemnet (`taxi-pickups`) indeholder Avro-hændelser, der udsendes på simuleringsuret, så `producer.py` publicerer ikke længere til Kafka. Brug `--preview` til at vise hændelserne som JSON, og brug `continuous.py` (nedenfor) til at publicere.
 
 ## Kør en forhåndsvisning i en pod
 
@@ -73,12 +69,14 @@ Hver linje indeholder én hændelse for en taxiafhentning. Hændelsens ID bestå
 ```
 ## Sammenhængende afspilning fra januar 2025
 
+`continuous.py` sender hver tur som ren Avro-binær (uden Schema Registry-header) skrevet med [`taxi_pickup.avsc`](../../deploy/helm/taxi-platform/files/avro/taxi_pickup.avsc). `tpep_pickup_datetime` er New York-klokkeslæt uden tidszone (`local-timestamp-micros`), og hver hændelse har `simulation_generation`. Jobbet monterer skemaerne fra ConfigMap'en `taxi-platform-avro-schemas` på `/schemas` (`AVRO_SCHEMA_DIR`); lokalt bruges kopien i repoet.
+
 Jobbet `taxi-continuous` bruger den eksisterende servicekonto `taxi-replay`, platformens ConfigMap og en separat persistent volume til fremskridt. Jobbet gennemgår de sammenhængende månedsfiler, der findes i HDFS ved opstart. Et hul før en senere måned giver en fejl. Efter sidste måned afslutter jobbet.
 
 Byg og publicer imaget med et nyt tag fra projektets rodmappe. Opdatér image-tagget i manifestet før du starter jobbet.
 
 ```powershell
-docker buildx build --platform linux/amd64 --push -f components/Taxi-live/continuous.Dockerfile -t frederiklindandersen/taxi-continuous:0.3.0 components/Taxi-live
+docker buildx build --platform linux/amd64 --push -f components/Taxi-live/continuous.Dockerfile -t frederiklindandersen/taxi-continuous:0.4.0 components/Taxi-live
 kubectl -n bd-gr-02 apply -f components/Taxi-live/pod/continuous.yaml
 ```
 

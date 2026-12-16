@@ -1,0 +1,21 @@
+{
+  "type": "record",
+  "name": "WeatherObservation",
+  "namespace": "taxi.events",
+  "doc": "One NOAA LCD report from Central Park, published when the simulation clock reaches its time.",
+  "fields": [
+    {"name": "event_id", "type": "string", "doc": "central-park/<observed_at>/<report_type>"},
+    {"name": "event_type", "type": "string", "default": "weather.observation"},
+    {"name": "simulation_generation", "type": "int", "doc": "Simulation run; increases on every reset"},
+    {"name": "observed_at",
+     "type": {"type": "long", "logicalType": "timestamp-micros"},
+     "doc": "Report time as a UTC instant (NOAA reports local standard time, UTC-5)"},
+    {"name": "report_type", "type": "string", "doc": "Only FM-15 (routine hourly) is published"},
+    {"name": "temperature_c", "type": ["null", "double"], "default": null},
+    {"name": "precipitation_mm", "type": ["null", "double"], "default": null, "doc": "Past hour; trace (T) is 0.0"},
+    {"name": "relative_humidity_pct", "type": ["null", "double"], "default": null},
+    {"name": "wind_speed_mps", "type": ["null", "double"], "default": null},
+    {"name": "present_weather", "type": ["null", "string"], "default": null},
+    {"name": "sky_conditions", "type": ["null", "string"], "default": null}
+  ]
+}

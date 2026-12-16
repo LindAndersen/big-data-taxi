@@ -8,7 +8,8 @@ RUN apt-get update \
     && python3 -m venv /opt/taxi-venv \
     && /opt/taxi-venv/bin/python -m pip install --no-cache-dir -r /opt/taxi-ml/requirements.txt
 
-COPY prepare_hourly.py train_pickup_model.py predict_pickups.py score_forecast_hours.py /opt/taxi-ml/
+COPY prepare_hourly.py train_pickup_model.py predict_pickups.py score_forecast_hours.py \
+     open_meteo_forecasts.py /opt/taxi-ml/
 ENV PYSPARK_PYTHON=/opt/taxi-venv/bin/python
 
 USER spark

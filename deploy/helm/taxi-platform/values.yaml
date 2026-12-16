@@ -7,8 +7,9 @@ pipeline:
     processed: /processed
     models: /models
   kafka:
-    taxiTopic: taxi-events
-    weatherTopic: weather-events
+    # Avro, schemas in files/avro
+    taxiTopic: taxi-pickups
+    weatherTopic: weather-observations
   postgresql:
     taxiTable: live_taxi
 
@@ -42,6 +43,11 @@ ml:
     pickupHourTimezone: America/New_York
     minNewHours: 168
     validationHours: 24
+  # Recurring PostgreSQL -> training features job; runs shortly before training.
+  trainingPrep:
+    enabled: true
+    schedule: "50 * * * *"
+    suspend: false
   prediction:
     enabled: false
     source: postgres
@@ -57,7 +63,7 @@ noaaReplay:
   enabled: false
   serviceAccountName: taxi-replay
   loaderImage: frederiklindandersen/taxi-replay:0.1.0
-  image: frederiklindandersen/taxi-weather-replay:0.2.0
+  image: frederiklindandersen/taxi-weather-replay:0.3.0
   years: [2025, 2026]
 
 hdfs:

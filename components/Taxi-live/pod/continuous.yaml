@@ -22,17 +22,25 @@ spec:
         fsGroup: 10001
       containers:
         - name: producer
-          image: frederiklindandersen/taxi-continuous:0.3.0
+          image: frederiklindandersen/taxi-continuous:0.4.0
           env:
             - name: SIMULATION_CLOCK_URL
               value: http://taxi-platform-backend:3001/api/simulation
+            - name: AVRO_SCHEMA_DIR
+              value: /schemas
           envFrom:
             - configMapRef:
                 name: taxi-platform-pipeline-config
           volumeMounts:
             - name: state
               mountPath: /state
+            - name: avro-schemas
+              mountPath: /schemas
+              readOnly: true
       volumes:
+        - name: avro-schemas
+          configMap:
+            name: taxi-platform-avro-schemas
         - name: state
           persistentVolumeClaim:
             claimName: taxi-continuous-state-simulation

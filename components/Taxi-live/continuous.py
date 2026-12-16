@@ -1,5 +1,6 @@
 """Publish consecutive monthly Yellow Taxi files, resuming after Kafka acknowledgements."""
 import argparse
+import io
 import json
 import math
 import os
@@ -13,9 +14,21 @@ from urllib.request import urlopen
 from zoneinfo import ZoneInfo
 
 import duckdb
+from fastavro import parse_schema, schemaless_writer
 
 
 STATE = Path("/state")
+# AVRO_SCHEMA_DIR in the cluster (the chart's avro-schemas ConfigMap); the repo copy locally.
+SCHEMAS = Path(os.environ.get("AVRO_SCHEMA_DIR") or
+               Path(__file__).resolve().parents[2] / "deploy/helm/taxi-platform/files/avro")
+TAXI_SCHEMA = parse_schema(json.loads((SCHEMAS / "taxi_pickup.avsc").read_text()))
+
+
+def avro(event, schema=TAXI_SCHEMA):
+    """Plain Avro binary (no Schema Registry header); the stream reads the same schema."""
+    out = io.BytesIO()
+    schemaless_writer(out, schema, event)
+    return out.getvalue()
 FIRST = datetime(2025, 1, 1)
 NEW_YORK = ZoneInfo("America/New_York")
 
@@ -128,9 +141,9 @@ def publish_month(path, month, after, end, clock, producer, topic, checkpoint, g
                 clock.wait(pickup)
                 event = dict(event_id=f"{month}/{number}", event_type="taxi.pickup",
                              simulation_generation=generation,
-                             tpep_pickup_datetime=pickup.isoformat(), VendorID=vendor,
+                             tpep_pickup_datetime=pickup, VendorID=vendor,
                              PULocationID=zone)
-                pending.append(producer.send(topic, value=json.dumps(event).encode()))
+                pending.append(producer.send(topic, value=avro(event)))
                 if len(pending) >= 500 or time.monotonic() - saved_at >= 2:
                     commit()
                     saved_at = time.monotonic()

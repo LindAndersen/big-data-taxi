@@ -1,0 +1,16 @@
+{
+  "type": "record",
+  "name": "TaxiPickup",
+  "namespace": "taxi.events",
+  "doc": "One Yellow Taxi trip, published when the simulation clock reaches its pickup time.",
+  "fields": [
+    {"name": "event_id", "type": "string", "doc": "<month>/<row number in the TLC file>"},
+    {"name": "event_type", "type": "string", "default": "taxi.pickup"},
+    {"name": "simulation_generation", "type": "int", "doc": "Simulation run; increases on every reset"},
+    {"name": "tpep_pickup_datetime",
+     "type": {"type": "long", "logicalType": "local-timestamp-micros"},
+     "doc": "Pickup time as New York clock time, without a time zone (as in the TLC file)"},
+    {"name": "VendorID", "type": ["null", "int"], "default": null},
+    {"name": "PULocationID", "type": ["null", "int"], "default": null, "doc": "TLC pickup zone"}
+  ]
+}
